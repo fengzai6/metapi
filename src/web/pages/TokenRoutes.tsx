@@ -798,6 +798,10 @@ export default function TokenRoutes() {
 
   const sortedRoutes = useMemo(() => (
     [...listVisibleRoutes].sort((a, b) => {
+      const aIsGroup = isExplicitGroupRoute(a);
+      const bIsGroup = isExplicitGroupRoute(b);
+      if (aIsGroup !== bIsGroup) return aIsGroup ? -1 : 1;
+
       if (sortBy === 'channelCount') {
         const countCmp = a.channelCount - b.channelCount;
         if (countCmp !== 0) return sortDir === 'asc' ? countCmp : -countCmp;

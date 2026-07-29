@@ -60,7 +60,7 @@ const DICEBEAR_STYLES = [
   'fun-emoji',
 ] as const;
 
-type DicebearStyle = typeof DICEBEAR_STYLES[number];
+type DicebearStyle = (typeof DICEBEAR_STYLES)[number];
 
 function resolveStoredThemeMode(): ThemeMode {
   const saved = localStorage.getItem(THEME_MODE_STORAGE_KEY);
@@ -92,9 +92,7 @@ function pickDicebearStyle(seed: string): DicebearStyle {
 }
 
 function buildDicebearAvatarUrl(style: string, seed: string): string {
-  const safeStyle = DICEBEAR_STYLES.includes(style as DicebearStyle)
-    ? style
-    : pickDicebearStyle(seed);
+  const safeStyle = DICEBEAR_STYLES.includes(style as DicebearStyle) ? style : pickDicebearStyle(seed);
   const safeSeed = (seed || 'default').trim() || 'default';
   return `https://api.dicebear.com/9.x/${safeStyle}/svg?seed=${encodeURIComponent(safeSeed)}`;
 }
@@ -108,13 +106,14 @@ function resolveStoredProfile(): UserProfile {
     }
     const parsed = JSON.parse(raw) as Partial<UserProfile> & { avatar?: string };
     const name = typeof parsed?.name === 'string' ? parsed.name.trim() : '';
-    const avatarSeed = typeof parsed?.avatarSeed === 'string'
-      ? parsed.avatarSeed.trim()
-      : (typeof parsed?.avatar === 'string' ? parsed.avatar.trim() : '');
+    const avatarSeed =
+      typeof parsed?.avatarSeed === 'string'
+        ? parsed.avatarSeed.trim()
+        : typeof parsed?.avatar === 'string'
+          ? parsed.avatar.trim()
+          : '';
     const resolvedSeed = avatarSeed || createRandomAvatarSeed();
-    const avatarStyle = typeof parsed?.avatarStyle === 'string'
-      ? parsed.avatarStyle.trim()
-      : '';
+    const avatarStyle = typeof parsed?.avatarStyle === 'string' ? parsed.avatarStyle.trim() : '';
     return {
       name: name || '管理员',
       avatarSeed: resolvedSeed,
@@ -128,10 +127,21 @@ function resolveStoredProfile(): UserProfile {
   }
 }
 
-export function Login({ onLogin, t }: { onLogin: (token: string) => void; t: (text: string) => string }) {
+import { AUTH_SESSION_DURATION_MS } from './authSession.js';
+
+const REMEMBER_ME_TTL_MS = 365 * 24 * 60 * 60 * 1000;
+
+export function Login({
+  onLogin,
+  t,
+}: {
+  onLogin: (token: string, rememberMe?: boolean) => void;
+  t: (text: string) => string;
+}) {
   const [token, setToken] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [rememberMe, setRememberMe] = useState(false);
   const capabilityRows = [
     {
       title: t('统一代理网关'),
@@ -156,7 +166,7 @@ export function Login({ onLogin, t }: { onLogin: (token: string) => void; t: (te
         headers: { Authorization: `Bearer ${token}` },
       });
       if (res.ok) {
-        onLogin(token);
+        onLogin(token, rememberMe);
       } else {
         let reason = '';
         try {
@@ -171,7 +181,7 @@ export function Login({ onLogin, t }: { onLogin: (token: string) => void; t: (te
               reason = text;
             }
           }
-        } catch { }
+        } catch {}
         setError(t(resolveLoginErrorMessage(res.status, reason)));
         setLoading(false);
       }
@@ -201,7 +211,9 @@ export function Login({ onLogin, t }: { onLogin: (token: string) => void; t: (te
               {t('把分散的 New API / One API / OneHub 等站点聚合成统一网关，自动发现模型、智能路由、成本更优。')}
             </p>
           </div>
-          <div className="login-compat-line">{t('兼容 New API / One API / OneHub / DoneHub / Veloera / AnyRouter / Sub2API')}</div>
+          <div className="login-compat-line">
+            {t('兼容 New API / One API / OneHub / DoneHub / Veloera / AnyRouter / Sub2API')}
+          </div>
           <div className="login-capability-list">
             {capabilityRows.map((feature, index) => (
               <div key={feature.title} className="login-capability-row">
@@ -229,12 +241,7 @@ export function Login({ onLogin, t }: { onLogin: (token: string) => void; t: (te
                 />
               </svg>
             </a>
-            <a
-              href={SITE_DOCS_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="login-doc-link"
-            >
+            <a href={SITE_DOCS_URL} target="_blank" rel="noopener noreferrer" className="login-doc-link">
               {t('部署文档')}
             </a>
           </div>
@@ -245,7 +252,9 @@ export function Login({ onLogin, t }: { onLogin: (token: string) => void; t: (te
             <div className="login-auth-eyebrow">{t('管理员入口')}</div>
             <h2 className="login-auth-title">{t('登录')}</h2>
             <p className="login-auth-copy">{t('请输入管理员令牌后继续。')}</p>
-            <label className="login-auth-label" htmlFor="admin-token-input">{t('管理员令牌')}</label>
+            <label className="login-auth-label" htmlFor="admin-token-input">
+              {t('管理员令牌')}
+            </label>
             <input
               id="admin-token-input"
               type="password"
@@ -263,12 +272,27 @@ export function Login({ onLogin, t }: { onLogin: (token: string) => void; t: (te
                 {error}
               </div>
             )}
-            <button
-              onClick={handleLogin}
-              disabled={loading || !token}
-              className="btn btn-primary login-auth-submit"
-            >
-              {loading ? <><span className="spinner spinner-sm" style={{ borderTopColor: 'white', borderColor: 'rgba(255,255,255,0.3)' }} />{t('验证中...')}</> : t('登录')}
+            <label className="login-remember-label">
+              <input
+                type="checkbox"
+                checked={rememberMe}
+                onChange={(e) => setRememberMe(e.target.checked)}
+                className="login-remember-checkbox"
+              />
+              <span>{t('记住我')}</span>
+            </label>
+            <button onClick={handleLogin} disabled={loading || !token} className="btn btn-primary login-auth-submit">
+              {loading ? (
+                <>
+                  <span
+                    className="spinner spinner-sm"
+                    style={{ borderTopColor: 'white', borderColor: 'rgba(255,255,255,0.3)' }}
+                  />
+                  {t('验证中...')}
+                </>
+              ) : (
+                t('登录')
+              )}
             </button>
             <div className="login-auth-note">{t('仅校验本地服务访问权限，不会把令牌发送到第三方。')}</div>
             <div className="login-auth-footer">
@@ -339,9 +363,7 @@ function UserProfileModal({
     onSave({
       name: normalizedName,
       avatarSeed: avatarSeed.trim() || createRandomAvatarSeed(),
-      avatarStyle: DICEBEAR_STYLES.includes(avatarStyle as DicebearStyle)
-        ? avatarStyle
-        : pickDicebearStyle(avatarSeed),
+      avatarStyle: DICEBEAR_STYLES.includes(avatarStyle as DicebearStyle) ? avatarStyle : pickDicebearStyle(avatarSeed),
     });
   };
 
@@ -354,12 +376,16 @@ function UserProfileModal({
       closeOnBackdrop
       closeOnEscape
       bodyStyle={{ display: 'flex', flexDirection: 'column', gap: 12 }}
-      footer={(
+      footer={
         <>
-          <button onClick={onClose} className="btn btn-ghost">{t('取消')}</button>
-          <button onClick={handleSubmit} className="btn btn-primary">{t('保存')}</button>
+          <button onClick={onClose} className="btn btn-ghost">
+            {t('取消')}
+          </button>
+          <button onClick={handleSubmit} className="btn btn-primary">
+            {t('保存')}
+          </button>
         </>
-      )}
+      }
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 2 }}>
         <div className="topbar-avatar" style={{ width: 40, height: 40, fontSize: 14 }}>
@@ -387,18 +413,20 @@ function UserProfileModal({
 
       <div>
         <div style={{ fontSize: 12, color: 'var(--color-text-muted)', marginBottom: 6 }}>
-          {t('头像（Dicebear 随机） · 风格：')}{avatarStyle}
+          {t('头像（Dicebear 随机） · 风格：')}
+          {avatarStyle}
         </div>
-        <button type="button" className="btn btn-ghost" style={{ border: '1px solid var(--color-border)' }} onClick={handleRandomAvatar}>
+        <button
+          type="button"
+          className="btn btn-ghost"
+          style={{ border: '1px solid var(--color-border)' }}
+          onClick={handleRandomAvatar}
+        >
           {t('换一个随机头像')}
         </button>
       </div>
 
-      {error && (
-        <div className="alert alert-error">
-          {error}
-        </div>
-      )}
+      {error && <div className="alert alert-error">{error}</div>}
     </CenteredModal>
   );
 }
@@ -407,25 +435,215 @@ export const sidebarGroups = [
   {
     label: '控制台',
     items: [
-      { to: '/', label: '仪表盘', icon: <svg className="sidebar-item-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.75} d="M4 5a1 1 0 011-1h4a1 1 0 011 1v5a1 1 0 01-1 1H5a1 1 0 01-1-1V5zM14 5a1 1 0 011-1h4a1 1 0 011 1v2a1 1 0 01-1 1h-4a1 1 0 01-1-1V5zM4 15a1 1 0 011-1h4a1 1 0 011 1v4a1 1 0 01-1 1H5a1 1 0 01-1-1v-4zM14 12a1 1 0 011-1h4a1 1 0 011 1v7a1 1 0 01-1 1h-4a1 1 0 01-1-1v-7z" /></svg> },
-      { to: '/sites', label: '站点管理', icon: <svg className="sidebar-item-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.75} d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9m-9 9a9 9 0 019-9" /></svg> },
-      { to: '/site-announcements', label: '站点公告', icon: <svg className="sidebar-item-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.75} d="M7 8h10M7 12h10M7 16h6M5 4h14a2 2 0 012 2v12a2 2 0 01-2 2H5a2 2 0 01-2-2V6a2 2 0 012-2z" /></svg> },
-      { to: '/accounts', label: '连接管理', icon: <svg className="sidebar-item-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.75} d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z" /></svg> },
-      { to: '/oauth', label: 'OAuth 管理', icon: <svg className="sidebar-item-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.75} d="M15 7a3 3 0 106 0 3 3 0 00-6 0zM3 17a3 3 0 106 0 3 3 0 00-6 0zM15 17a3 3 0 106 0 3 3 0 00-6 0zM6 14V10m0 0a3 3 0 113-3m-3 3a3 3 0 003 3h6" /></svg> },
-      { to: '/downstream-keys', label: '下游密钥', icon: <svg className="sidebar-item-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.75} d="M15 7a4 4 0 11-8 0 4 4 0 018 0z" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.75} d="M7 21a6 6 0 0110.8-3.6M15.5 18.5l2-2m0 0l2 2m-2-2V21" /></svg> },
-      { to: '/checkin', label: '签到记录', icon: <svg className="sidebar-item-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.75} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" /></svg> },
-      { to: '/routes', label: '路由', icon: <svg className="sidebar-item-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.75} d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4" /></svg> },
-      { to: '/logs', label: '使用日志', icon: <svg className="sidebar-item-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.75} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" /></svg> },
-      { to: '/monitor', label: '可用性监控', icon: <svg className="sidebar-item-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.75} d="M3 5a2 2 0 012-2h14a2 2 0 012 2v11a2 2 0 01-2 2h-5l-2.5 3-2.5-3H5a2 2 0 01-2-2V5z" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.75} d="M7 10h3l1.5-2.5L14 13l1.5-3H17" /></svg> },
+      {
+        to: '/',
+        label: '仪表盘',
+        icon: (
+          <svg className="sidebar-item-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth={1.75}
+              d="M4 5a1 1 0 011-1h4a1 1 0 011 1v5a1 1 0 01-1 1H5a1 1 0 01-1-1V5zM14 5a1 1 0 011-1h4a1 1 0 011 1v2a1 1 0 01-1 1h-4a1 1 0 01-1-1V5zM4 15a1 1 0 011-1h4a1 1 0 011 1v4a1 1 0 01-1 1H5a1 1 0 01-1-1v-4zM14 12a1 1 0 011-1h4a1 1 0 011 1v7a1 1 0 01-1 1h-4a1 1 0 01-1-1v-7z"
+            />
+          </svg>
+        ),
+      },
+      {
+        to: '/sites',
+        label: '站点管理',
+        icon: (
+          <svg className="sidebar-item-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth={1.75}
+              d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9m-9 9a9 9 0 019-9"
+            />
+          </svg>
+        ),
+      },
+      {
+        to: '/site-announcements',
+        label: '站点公告',
+        icon: (
+          <svg className="sidebar-item-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth={1.75}
+              d="M7 8h10M7 12h10M7 16h6M5 4h14a2 2 0 012 2v12a2 2 0 01-2 2H5a2 2 0 01-2-2V6a2 2 0 012-2z"
+            />
+          </svg>
+        ),
+      },
+      {
+        to: '/accounts',
+        label: '连接管理',
+        icon: (
+          <svg className="sidebar-item-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth={1.75}
+              d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"
+            />
+          </svg>
+        ),
+      },
+      {
+        to: '/oauth',
+        label: 'OAuth 管理',
+        icon: (
+          <svg className="sidebar-item-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth={1.75}
+              d="M15 7a3 3 0 106 0 3 3 0 00-6 0zM3 17a3 3 0 106 0 3 3 0 00-6 0zM15 17a3 3 0 106 0 3 3 0 00-6 0zM6 14V10m0 0a3 3 0 113-3m-3 3a3 3 0 003 3h6"
+            />
+          </svg>
+        ),
+      },
+      {
+        to: '/downstream-keys',
+        label: '下游密钥',
+        icon: (
+          <svg className="sidebar-item-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.75} d="M15 7a4 4 0 11-8 0 4 4 0 018 0z" />
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth={1.75}
+              d="M7 21a6 6 0 0110.8-3.6M15.5 18.5l2-2m0 0l2 2m-2-2V21"
+            />
+          </svg>
+        ),
+      },
+      {
+        to: '/checkin',
+        label: '签到记录',
+        icon: (
+          <svg className="sidebar-item-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth={1.75}
+              d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"
+            />
+          </svg>
+        ),
+      },
+      {
+        to: '/routes',
+        label: '路由',
+        icon: (
+          <svg className="sidebar-item-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth={1.75}
+              d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"
+            />
+          </svg>
+        ),
+      },
+      {
+        to: '/logs',
+        label: '使用日志',
+        icon: (
+          <svg className="sidebar-item-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth={1.75}
+              d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"
+            />
+          </svg>
+        ),
+      },
+      {
+        to: '/monitor',
+        label: '可用性监控',
+        icon: (
+          <svg className="sidebar-item-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth={1.75}
+              d="M3 5a2 2 0 012-2h14a2 2 0 012 2v11a2 2 0 01-2 2h-5l-2.5 3-2.5-3H5a2 2 0 01-2-2V5z"
+            />
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.75} d="M7 10h3l1.5-2.5L14 13l1.5-3H17" />
+          </svg>
+        ),
+      },
     ],
   },
   {
     label: '系统',
     items: [
-      { to: '/settings', label: '设置', icon: <svg className="sidebar-item-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.75} d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.066 2.573c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.573 1.066c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.066-2.573c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.75} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" /></svg> },
-      { to: '/events', label: '程序日志', icon: <svg className="sidebar-item-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.75} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l4.414 4.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg> },
-      { to: '/settings/import-export', label: '导入/导出', icon: <svg className="sidebar-item-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.75} d="M7 7h10M7 12h6m-6 5h10M5 3h14a2 2 0 012 2v14a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2z" /></svg> },
-      { to: '/settings/notify', label: '通知设置', icon: <svg className="sidebar-item-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.75} d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" /></svg> },
+      {
+        to: '/settings',
+        label: '设置',
+        icon: (
+          <svg className="sidebar-item-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth={1.75}
+              d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.066 2.573c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.573 1.066c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.066-2.573c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"
+            />
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth={1.75}
+              d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"
+            />
+          </svg>
+        ),
+      },
+      {
+        to: '/events',
+        label: '程序日志',
+        icon: (
+          <svg className="sidebar-item-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth={1.75}
+              d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l4.414 4.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
+            />
+          </svg>
+        ),
+      },
+      {
+        to: '/settings/import-export',
+        label: '导入/导出',
+        icon: (
+          <svg className="sidebar-item-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth={1.75}
+              d="M7 7h10M7 12h6m-6 5h10M5 3h14a2 2 0 012 2v14a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2z"
+            />
+          </svg>
+        ),
+      },
+      {
+        to: '/settings/notify',
+        label: '通知设置',
+        icon: (
+          <svg className="sidebar-item-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth={1.75}
+              d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"
+            />
+          </svg>
+        ),
+      },
     ],
   },
 ];
@@ -439,7 +657,11 @@ const topNavItems = [
 
 function PageTransition({ children }: { children: React.ReactNode }) {
   const location = useLocation();
-  return <div key={location.pathname} className="page-enter">{children}</div>;
+  return (
+    <div key={location.pathname} className="page-enter">
+      {children}
+    </div>
+  );
 }
 
 function RouteLoadingFallback() {
@@ -460,7 +682,9 @@ function AppShell() {
   const [showThemeMenu, setShowThemeMenu] = useState(false);
   const themeMenuRef = useRef<HTMLDivElement>(null);
   const [themeMode, setThemeMode] = useState<ThemeMode>(() => resolveStoredThemeMode());
-  const [systemPrefersDark, setSystemPrefersDark] = useState(() => window.matchMedia('(prefers-color-scheme: dark)').matches);
+  const [systemPrefersDark, setSystemPrefersDark] = useState(
+    () => window.matchMedia('(prefers-color-scheme: dark)').matches,
+  );
   const [userProfile, setUserProfile] = useState<UserProfile>(() => resolveStoredProfile());
   const [showProfileModal, setShowProfileModal] = useState(false);
   const [showSearch, setShowSearch] = useState(false);
@@ -473,9 +697,7 @@ function AppShell() {
   const latestTaskEventIdRef = useRef(0);
   const toast = useToast();
   const isMobile = useIsMobile();
-  const resolvedTheme: 'light' | 'dark' = themeMode === 'system'
-    ? (systemPrefersDark ? 'dark' : 'light')
-    : themeMode;
+  const resolvedTheme: 'light' | 'dark' = themeMode === 'system' ? (systemPrefersDark ? 'dark' : 'light') : themeMode;
   const rawDisplayName = (userProfile.name || '').trim();
   const displayName = rawDisplayName ? (rawDisplayName === '管理员' ? t('管理员') : rawDisplayName) : t('管理员');
   const resolvedThemeLabel = resolvedTheme === 'dark' ? t('深色') : t('浅色');
@@ -546,11 +768,12 @@ function AppShell() {
         }
 
         const newTaskEvents = rows
-          .filter((row: any) => (
-            (Number(row?.id) || 0) > latestTaskEventIdRef.current
-            && row?.relatedType === 'task'
-            && !String(row?.title || '').includes('已开始')
-          ))
+          .filter(
+            (row: any) =>
+              (Number(row?.id) || 0) > latestTaskEventIdRef.current &&
+              row?.relatedType === 'task' &&
+              !String(row?.title || '').includes('已开始'),
+          )
           .sort((a: any, b: any) => (a.id || 0) - (b.id || 0))
           .slice(-3);
 
@@ -574,7 +797,9 @@ function AppShell() {
     };
 
     void pollEvents();
-    const timer = setInterval(() => { void pollEvents(); }, 15000);
+    const timer = setInterval(() => {
+      void pollEvents();
+    }, 15000);
     return () => {
       cancelled = true;
       clearInterval(timer);
@@ -636,10 +861,15 @@ function AppShell() {
   };
 
   if (!authed) {
-    return <Login t={t} onLogin={(token) => {
-      persistAuthSession(localStorage, token);
-      setAuthed(true);
-    }} />;
+    return (
+      <Login
+        t={t}
+        onLogin={(token, rememberMe) => {
+          persistAuthSession(localStorage, token, rememberMe ? REMEMBER_ME_TTL_MS : AUTH_SESSION_DURATION_MS);
+          setAuthed(true);
+        }}
+      />
+    );
   }
 
   return (
@@ -663,7 +893,12 @@ function AppShell() {
         </div>
         <nav className="topbar-nav">
           {topNavItems.map((item) => (
-            <NavLink key={item.to} to={item.to} end className={({ isActive }) => `topbar-nav-item ${isActive ? 'active' : ''}`}>
+            <NavLink
+              key={item.to}
+              to={item.to}
+              end
+              className={({ isActive }) => `topbar-nav-item ${isActive ? 'active' : ''}`}
+            >
               {t(item.label)}
             </NavLink>
           ))}
@@ -678,60 +913,120 @@ function AppShell() {
             {language === 'zh' ? 'EN' : '中'}
           </button>
           <button className="topbar-search-trigger" aria-label={t('搜索 (Ctrl+K)')} onClick={() => setShowSearch(true)}>
-            <svg width="18" height="18" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" /></svg>
+            <svg width="18" height="18" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth={2}
+                d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"
+              />
+            </svg>
             <span className="topbar-search-label">{t('搜索')}</span>
             <kbd className="topbar-search-kbd">Ctrl K</kbd>
           </button>
           <div style={{ position: 'relative' }}>
-            <button ref={notifBtnRef} className="topbar-icon-btn" aria-label={t('通知')} onClick={() => setShowNotifications(!showNotifications)}>
-              <svg width="18" height="18" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" /></svg>
-              {unreadCount > 0 && (
-                <span className="topbar-badge">
-                  {unreadCount > 99 ? '99+' : unreadCount}
-                </span>
-              )}
+            <button
+              ref={notifBtnRef}
+              className="topbar-icon-btn"
+              aria-label={t('通知')}
+              onClick={() => setShowNotifications(!showNotifications)}
+            >
+              <svg width="18" height="18" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth={2}
+                  d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"
+                />
+              </svg>
+              {unreadCount > 0 && <span className="topbar-badge">{unreadCount > 99 ? '99+' : unreadCount}</span>}
             </button>
-            <NotificationPanel open={showNotifications} onClose={() => setShowNotifications(false)} anchorRef={notifBtnRef} onUnreadCountChange={setUnreadCount} />
+            <NotificationPanel
+              open={showNotifications}
+              onClose={() => setShowNotifications(false)}
+              anchorRef={notifBtnRef}
+              onUnreadCountChange={setUnreadCount}
+            />
           </div>
           <div ref={themeMenuRef} style={{ position: 'relative' }}>
             <button
               className="topbar-icon-btn"
-              aria-label={themeMode === 'system'
-                ? `${t('跟随系统')} (${resolvedThemeLabel})`
-                : (themeMode === 'light' ? t('浅色模式') : t('深色模式'))}
+              aria-label={
+                themeMode === 'system'
+                  ? `${t('跟随系统')} (${resolvedThemeLabel})`
+                  : themeMode === 'light'
+                    ? t('浅色模式')
+                    : t('深色模式')
+              }
               onClick={() => {
                 setShowThemeMenu((prev) => !prev);
                 setShowUserMenu(false);
               }}
             >
               {themeMode === 'system' ? (
-                <svg width="18" height="18" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 5h16v10H4V5zm6 12h4m-7 2h10" /></svg>
+                <svg width="18" height="18" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth={2}
+                    d="M4 5h16v10H4V5zm6 12h4m-7 2h10"
+                  />
+                </svg>
               ) : themeMode === 'light' ? (
-                <svg width="18" height="18" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z" /></svg>
+                <svg width="18" height="18" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth={2}
+                    d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z"
+                  />
+                </svg>
               ) : (
-                <svg width="18" height="18" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z" /></svg>
+                <svg width="18" height="18" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth={2}
+                    d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z"
+                  />
+                </svg>
               )}
             </button>
             {themeMenuPresence.shouldRender && (
-              <div className={`user-dropdown ${themeMenuPresence.isVisible ? '' : 'is-closing'}`.trim()} style={{ right: 0, left: 'auto', minWidth: 168 }}>
+              <div
+                className={`user-dropdown ${themeMenuPresence.isVisible ? '' : 'is-closing'}`.trim()}
+                style={{ right: 0, left: 'auto', minWidth: 168 }}
+              >
                 <button
                   className="user-dropdown-item"
                   onClick={() => handleSelectThemeMode('system')}
-                  style={themeMode === 'system' ? { background: 'var(--color-primary-light)', color: 'var(--color-primary)' } : undefined}
+                  style={
+                    themeMode === 'system'
+                      ? { background: 'var(--color-primary-light)', color: 'var(--color-primary)' }
+                      : undefined
+                  }
                 >
                   {t('跟随系统')}（{resolvedThemeLabel}）
                 </button>
                 <button
                   className="user-dropdown-item"
                   onClick={() => handleSelectThemeMode('light')}
-                  style={themeMode === 'light' ? { background: 'var(--color-primary-light)', color: 'var(--color-primary)' } : undefined}
+                  style={
+                    themeMode === 'light'
+                      ? { background: 'var(--color-primary-light)', color: 'var(--color-primary)' }
+                      : undefined
+                  }
                 >
                   {t('浅色模式')}
                 </button>
                 <button
                   className="user-dropdown-item"
                   onClick={() => handleSelectThemeMode('dark')}
-                  style={themeMode === 'dark' ? { background: 'var(--color-primary-light)', color: 'var(--color-primary)' } : undefined}
+                  style={
+                    themeMode === 'dark'
+                      ? { background: 'var(--color-primary-light)', color: 'var(--color-primary)' }
+                      : undefined
+                  }
                 >
                   {t('深色模式')}
                 </button>
@@ -765,14 +1060,31 @@ function AppShell() {
                     setShowUserMenu(false);
                   }}
                 >
-                  <svg width="14" height="14" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" /></svg>
+                  <svg width="14" height="14" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth={2}
+                      d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"
+                    />
+                  </svg>
                   {t('个人信息')}
                 </button>
-                <button onClick={() => {
-                  clearAuthSession(localStorage);
-                  setAuthed(false);
-                }} className="user-dropdown-item danger">
-                  <svg width="14" height="14" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" /></svg>
+                <button
+                  onClick={() => {
+                    clearAuthSession(localStorage);
+                    setAuthed(false);
+                  }}
+                  className="user-dropdown-item danger"
+                >
+                  <svg width="14" height="14" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth={2}
+                      d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"
+                    />
+                  </svg>
                   {t('退出登录')}
                 </button>
               </div>
@@ -813,16 +1125,18 @@ function AppShell() {
               ))}
               <div className="mobile-nav-group">
                 <div className="mobile-nav-label">{t('更多')}</div>
-                {topNavItems.filter((n) => n.to !== '/').map((item) => (
-                  <NavLink
-                    key={item.to}
-                    to={item.to}
-                    className={({ isActive }) => `mobile-nav-item ${isActive ? 'active' : ''}`}
-                    onClick={() => setDrawerOpen(false)}
-                  >
-                    <span>{t(item.label)}</span>
-                  </NavLink>
-                ))}
+                {topNavItems
+                  .filter((n) => n.to !== '/')
+                  .map((item) => (
+                    <NavLink
+                      key={item.to}
+                      to={item.to}
+                      className={({ isActive }) => `mobile-nav-item ${isActive ? 'active' : ''}`}
+                      onClick={() => setDrawerOpen(false)}
+                    >
+                      <span>{t(item.label)}</span>
+                    </NavLink>
+                  ))}
               </div>
             </nav>
           </MobileDrawer>
@@ -847,7 +1161,18 @@ function AppShell() {
               </div>
             ))}
             <button className="sidebar-collapse-btn" onClick={() => setSidebarCollapsed(!sidebarCollapsed)}>
-              <svg width="16" height="16" fill="none" viewBox="0 0 24 24" stroke="currentColor" style={{ transform: sidebarCollapsed ? 'rotate(180deg)' : 'none', transition: 'transform 0.3s ease', flexShrink: 0 }}>
+              <svg
+                width="16"
+                height="16"
+                fill="none"
+                viewBox="0 0 24 24"
+                stroke="currentColor"
+                style={{
+                  transform: sidebarCollapsed ? 'rotate(180deg)' : 'none',
+                  transition: 'transform 0.3s ease',
+                  flexShrink: 0,
+                }}
+              >
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 19l-7-7 7-7m8 14l-7-7 7-7" />
               </svg>
               {!sidebarCollapsed && <span>{t('收起侧边栏')}</span>}
