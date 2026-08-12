@@ -73,11 +73,34 @@ export function resolveProxyLogTotalTokens(input: {
   if (!usage || typeof usage !== 'object') return fallback;
 
   const usageRecord = usage as Record<string, unknown>;
-  const totalTokens = toPositiveInt(usageRecord.billablePromptTokens)
-    + toPositiveInt(usageRecord.cacheReadTokens)
-    + toPositiveInt(usageRecord.cacheCreationTokens)
-    + toPositiveInt(usageRecord.completionTokens);
-  return totalTokens > 0 ? totalTokens : fallback;
+  const billablePromptTokens = toPositiveInt(usageRecord.billablePromptTokens);
+  const cacheReadTokens = toPositiveInt(usageRecord.cacheReadTokens);
+  const cacheCreationTokens = toPositiveInt(usageRecord.cacheCreationTokens);
+  const completionTokens = toPositiveInt(usageRecord.completionTokens);
+  const promptTokens = toPositiveInt(usageRecord.promptTokens);
+  const reportedTotalTokens = toPositiveInt(usageRecord.totalTokens);
+  const partsTotal = billablePromptTokens
+    + cacheReadTokens
+    + cacheCreationTokens
+    + completionTokens;
+
+  if (partsTotal <= 0) return fallback;
+
+  // Defense: exclusive flag but numbers already look cache-inclusive (prompt covers cache,
+  // reported total is just prompt+completion). Don't double-add cache on top.
+  if (
+    usageRecord.promptTokensIncludeCache === false
+    && (cacheReadTokens > 0 || cacheCreationTokens > 0)
+    && promptTokens > 0
+    && promptTokens >= cacheReadTokens
+    && reportedTotalTokens > 0
+    && reportedTotalTokens <= promptTokens + completionTokens
+    && partsTotal > reportedTotalTokens
+  ) {
+    return reportedTotalTokens;
+  }
+
+  return partsTotal;
 }
 
 export async function resolveProxyLogBilling(

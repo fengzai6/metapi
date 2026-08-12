@@ -629,9 +629,22 @@ function normalizeUsageBreakdownInput(usage: {
   const totalTokens = Math.max(totalTokensRaw, promptTokens + completionTokens);
   const cacheReadTokens = toPositiveInt(usage.cacheReadTokens);
   const cacheCreationTokens = toPositiveInt(usage.cacheCreationTokens);
-  const promptTokensIncludeCache = usage.promptTokensIncludeCache ?? null;
+  let promptTokensIncludeCache = usage.promptTokensIncludeCache ?? null;
   const hasSplit = promptTokens > 0 || completionTokens > 0;
   const effectivePromptTokens = hasSplit ? promptTokens : totalTokens;
+
+  // Numbers already look cache-inclusive: don't bill prompt+cache as disjoint.
+  if (
+    promptTokensIncludeCache === false
+    && (cacheReadTokens > 0 || cacheCreationTokens > 0)
+    && promptTokens > 0
+    && promptTokens >= cacheReadTokens
+    && totalTokensRaw > 0
+    && totalTokensRaw <= promptTokens + completionTokens
+  ) {
+    promptTokensIncludeCache = true;
+  }
+
   const billablePromptTokens = promptTokensIncludeCache === false
     ? effectivePromptTokens
     : Math.max(0, effectivePromptTokens - cacheReadTokens - cacheCreationTokens);

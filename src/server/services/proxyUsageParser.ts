@@ -154,34 +154,6 @@ function sumNumericFields(value: unknown): number {
   return Object.values(value).reduce<number>((sum, item) => sum + toPositiveInt(item), 0);
 }
 
-function detectPromptTokensIncludeCache(record: Record<string, unknown>): boolean | null {
-  const hasAnthropicCacheFields = [
-    'cache_read_input_tokens',
-    'cacheReadInputTokens',
-    'cache_creation_input_tokens',
-    'cacheCreationInputTokens',
-    'cache_creation',
-    'cacheCreation',
-    'claude_cache_creation_5_m_tokens',
-    'claudeCacheCreation5mTokens',
-    'claude_cache_creation_1_h_tokens',
-    'claudeCacheCreation1hTokens',
-  ].some((key) => key in record);
-  if (hasAnthropicCacheFields) return false;
-
-  const hasDetailCacheFields = [
-    'prompt_tokens_details',
-    'promptTokensDetails',
-    'input_tokens_details',
-    'inputTokensDetails',
-    'prompt_cache_hit_tokens',
-    'promptCacheHitTokens',
-  ].some((key) => key in record);
-  if (hasDetailCacheFields) return true;
-
-  return null;
-}
-
 function getCacheReadTokens(record: Record<string, unknown>): number {
   const direct = firstPositiveInt(record, [
     'cache_read_input_tokens',
@@ -230,6 +202,79 @@ function getCacheCreationTokens(record: Record<string, unknown>): number {
     toPositiveInt((record.input_tokens_details as any)?.cache_creation_tokens),
     toPositiveInt((record.inputTokensDetails as any)?.cacheCreationTokens),
   );
+}
+
+function detectPromptTokensIncludeCache(record: Record<string, unknown>): boolean | null {
+  const hasAnthropicCacheFields = [
+    'cache_read_input_tokens',
+    'cacheReadInputTokens',
+    'cache_creation_input_tokens',
+    'cacheCreationInputTokens',
+    'cache_creation',
+    'cacheCreation',
+    'claude_cache_creation_5_m_tokens',
+    'claudeCacheCreation5mTokens',
+    'claude_cache_creation_1_h_tokens',
+    'claudeCacheCreation1hTokens',
+  ].some((key) => key in record);
+
+  if (hasAnthropicCacheFields) {
+    const promptTokens = firstPositiveInt(record, [
+      'prompt_tokens',
+      'promptTokens',
+      'prompt_token_count',
+      'promptTokenCount',
+      'input_tokens',
+      'inputTokens',
+      'input_token_count',
+      'inputTokenCount',
+    ]);
+    const completionTokens = firstPositiveInt(record, [
+      'completion_tokens',
+      'completionTokens',
+      'completion_token_count',
+      'completionTokenCount',
+      'candidates_token_count',
+      'candidatesTokenCount',
+      'output_tokens',
+      'outputTokens',
+      'output_token_count',
+      'outputTokenCount',
+    ]);
+    const totalTokens = firstPositiveInt(record, [
+      'total_tokens',
+      'totalTokens',
+      'total_token_count',
+      'totalTokenCount',
+    ]);
+    const cacheReadTokens = getCacheReadTokens(record);
+    const cacheCreationTokens = getCacheCreationTokens(record);
+    const cacheTokens = cacheReadTokens + cacheCreationTokens;
+
+    // Some upstreams reuse Anthropic cache field names, but prompt/total already include cache.
+    // Official Anthropic style keeps input as non-cache tokens, so prompt is often << cache.
+    if (
+      cacheTokens > 0
+      && promptTokens > 0
+      && promptTokens >= cacheReadTokens
+      && (totalTokens <= 0 || totalTokens <= promptTokens + completionTokens)
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  const hasDetailCacheFields = [
+    'prompt_tokens_details',
+    'promptTokensDetails',
+    'input_tokens_details',
+    'inputTokensDetails',
+    'prompt_cache_hit_tokens',
+    'promptCacheHitTokens',
+  ].some((key) => key in record);
+  if (hasDetailCacheFields) return true;
+
+  return null;
 }
 
 function parseUsageRecord(record: Record<string, unknown>): ParsedProxyUsage {

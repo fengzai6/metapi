@@ -107,14 +107,29 @@ vi.mock('../../services/proxyBilling.js', () => ({
         cacheReadTokens?: number;
         cacheCreationTokens?: number;
         completionTokens?: number;
+        promptTokens?: number;
+        totalTokens?: number;
+        promptTokensIncludeCache?: boolean | null;
       };
     } | null;
     const usage = detail?.usage;
     if (!usage) return input.fallbackTotalTokens ?? null;
-    return (usage.billablePromptTokens || 0)
+    const parts = (usage.billablePromptTokens || 0)
       + (usage.cacheReadTokens || 0)
       + (usage.cacheCreationTokens || 0)
       + (usage.completionTokens || 0);
+    if (
+      usage.promptTokensIncludeCache === false
+      && ((usage.cacheReadTokens || 0) > 0 || (usage.cacheCreationTokens || 0) > 0)
+      && (usage.promptTokens || 0) > 0
+      && (usage.promptTokens || 0) >= (usage.cacheReadTokens || 0)
+      && (usage.totalTokens || 0) > 0
+      && (usage.totalTokens || 0) <= (usage.promptTokens || 0) + (usage.completionTokens || 0)
+      && parts > (usage.totalTokens || 0)
+    ) {
+      return usage.totalTokens || 0;
+    }
+    return parts;
   },
 }));
 

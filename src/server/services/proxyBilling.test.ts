@@ -11,18 +11,55 @@ vi.mock('./modelPricingService.js', () => ({
 import { resolveProxyLogBilling, resolveProxyLogTotalTokens } from './proxyBilling.js';
 
 describe('resolveProxyLogBilling', () => {
-  it('calculates logged total tokens from billable prompt, cache, and completion tokens', () => {
+  it('adds cache tokens when upstream reports new prompt tokens and cache tokens separately', () => {
     expect(resolveProxyLogTotalTokens({
       fallbackTotalTokens: 150,
       billingDetails: {
         usage: {
+          promptTokens: 120,
           billablePromptTokens: 120,
           cacheReadTokens: 1000,
           cacheCreationTokens: 40,
           completionTokens: 30,
+          totalTokens: 150,
+          promptTokensIncludeCache: false,
         },
       },
     })).toBe(1190);
+  });
+
+  it('does not double-count cache when upstream total already includes cache tokens', () => {
+    expect(resolveProxyLogTotalTokens({
+      fallbackTotalTokens: 1050,
+      billingDetails: {
+        usage: {
+          promptTokens: 1000,
+          billablePromptTokens: 1000,
+          cacheReadTokens: 800,
+          cacheCreationTokens: 0,
+          completionTokens: 50,
+          totalTokens: 1050,
+          promptTokensIncludeCache: false,
+        },
+      },
+    })).toBe(1050);
+  });
+
+  it('keeps stripped billable + cache total when prompt already includes cache', () => {
+    expect(resolveProxyLogTotalTokens({
+      fallbackTotalTokens: 146810,
+      billingDetails: {
+        usage: {
+          promptTokens: 146638,
+          billablePromptTokens: 1,
+          cacheReadTokens: 145692,
+          cacheCreationTokens: 945,
+          completionTokens: 172,
+          totalTokens: 146810,
+          promptTokensIncludeCache: true,
+        },
+      },
+    })).toBe(146810);
   });
 
   it('falls back to resolved total tokens when billing details are missing', () => {

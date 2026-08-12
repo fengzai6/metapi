@@ -131,6 +131,26 @@ describe('proxyUsageParser', () => {
     });
   });
 
+  it('treats anthropic-named cache fields as inclusive when prompt already covers cache and total matches', () => {
+    const usage = parseProxyUsage({
+      usage: {
+        prompt_tokens: 1000,
+        completion_tokens: 50,
+        total_tokens: 1050,
+        cache_read_input_tokens: 800,
+      },
+    });
+
+    expect(usage).toEqual({
+      promptTokens: 1000,
+      completionTokens: 50,
+      totalTokens: 1050,
+      cacheReadTokens: 800,
+      cacheCreationTokens: 0,
+      promptTokensIncludeCache: true,
+    });
+  });
+
   it('merges usage snapshots by keeping richer values', () => {
     const merged = mergeProxyUsage(
       {

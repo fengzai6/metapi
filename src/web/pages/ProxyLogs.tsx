@@ -350,11 +350,23 @@ function formatProxyLogTokenValue(value: number | null | undefined): string {
 function resolveProxyLogInputTokens(log: ProxyLogRenderItem) {
   const usage = log.billingDetails?.usage;
   if (usage) {
-    return (
+    const parts =
       usage.billablePromptTokens +
       usage.cacheReadTokens +
-      usage.cacheCreationTokens
-    );
+      usage.cacheCreationTokens;
+    // Same defense as server: exclusive flag but numbers already cache-inclusive.
+    if (
+      usage.promptTokensIncludeCache === false &&
+      (usage.cacheReadTokens > 0 || usage.cacheCreationTokens > 0) &&
+      usage.promptTokens > 0 &&
+      usage.promptTokens >= usage.cacheReadTokens &&
+      usage.totalTokens > 0 &&
+      usage.totalTokens <= usage.promptTokens + usage.completionTokens &&
+      parts > usage.promptTokens
+    ) {
+      return usage.promptTokens;
+    }
+    return parts;
   }
 
   if (

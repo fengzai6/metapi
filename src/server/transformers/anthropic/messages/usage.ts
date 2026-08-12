@@ -124,6 +124,7 @@ function readCacheCreationInputTokens(
 function readPromptTokensIncludeCache(record: AnthropicRecord, cacheRead: {
   hasCachedTokensAlias: boolean;
   hasExplicitCacheReadField: boolean;
+  cacheReadInputTokens: number;
 }): boolean | null {
   if (typeof record.promptTokensIncludeCache === 'boolean') {
     return record.promptTokensIncludeCache;
@@ -144,6 +145,25 @@ function readPromptTokensIncludeCache(record: AnthropicRecord, cacheRead: {
     || hasOwn(record, 'cache_creation')
     || hasOwn(record, 'cacheCreation')
   ) {
+    const inputTokens = readInputTokens(record);
+    const completionTokens = readCompletionTokens(record);
+    const totalTokens = readTotalTokens(record);
+    const cacheCreationInputTokens = Math.max(
+      toPositiveInt(record.cache_creation_input_tokens),
+      toPositiveInt(record.cacheCreationInputTokens),
+      toPositiveInt(record.cacheCreationTokens),
+    );
+    const cacheTokens = cacheRead.cacheReadInputTokens + cacheCreationInputTokens;
+
+    // Some upstreams reuse Anthropic field names but prompt/total already include cache.
+    if (
+      cacheTokens > 0
+      && inputTokens > 0
+      && inputTokens >= cacheRead.cacheReadInputTokens
+      && (totalTokens <= 0 || totalTokens <= inputTokens + completionTokens)
+    ) {
+      return true;
+    }
     return false;
   }
 

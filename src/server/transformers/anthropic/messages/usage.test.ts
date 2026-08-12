@@ -54,6 +54,24 @@ describe('extractAnthropicUsage', () => {
       promptTokensIncludeCache: true,
     });
   });
+
+  it('treats anthropic-named cache fields as inclusive when input already covers cache and total matches', () => {
+    expect(extractAnthropicUsage({
+      usage: {
+        input_tokens: 1000,
+        output_tokens: 50,
+        total_tokens: 1050,
+        cache_read_input_tokens: 800,
+      },
+    })).toMatchObject({
+      promptTokens: 1000,
+      completionTokens: 50,
+      totalTokens: 1050,
+      cacheReadInputTokens: 800,
+      promptTokensIncludingCache: 1000,
+      promptTokensIncludeCache: true,
+    });
+  });
 });
 
 describe('anthropicMessagesUsage.toPayload', () => {

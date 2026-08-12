@@ -179,6 +179,40 @@ describe('modelPricingService', () => {
     expect(cost).toBe(0.00372);
   });
 
+  it('avoids double-billing when exclusive flag conflicts with inclusive totals', () => {
+    const model: PricingModel = {
+      modelName: 'gpt-4o',
+      quotaType: 0,
+      modelRatio: 2.5,
+      completionRatio: 5,
+      cacheRatio: 0.1,
+      cacheCreationRatio: 1.25,
+      modelPrice: null,
+      enableGroups: ['default'],
+    };
+
+    const detail = calculateModelUsageBreakdown(
+      model,
+      {
+        promptTokens: 1000,
+        completionTokens: 50,
+        totalTokens: 1050,
+        cacheReadTokens: 800,
+        cacheCreationTokens: 0,
+        promptTokensIncludeCache: false,
+      },
+      { default: 1 },
+    );
+
+    expect(detail).toMatchObject({
+      usage: {
+        billablePromptTokens: 200,
+        cacheReadTokens: 800,
+        promptTokensIncludeCache: true,
+      },
+    });
+  });
+
   it('uses platform-specific fallback token divisor', () => {
     expect(fallbackTokenCost(1500, 'new-api')).toBe(0.003);
     expect(fallbackTokenCost(1500, 'veloera')).toBe(0.0015);
