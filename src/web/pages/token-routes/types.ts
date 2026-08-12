@@ -153,6 +153,7 @@ export type SortableChannelRowProps = {
   isSavingPriority: boolean;
   readOnly?: boolean;
   channelManagementDisabled?: boolean;
+  channelPriorityLocked?: boolean;
   dragInProgress?: boolean;
   mobile?: boolean;
   tokenOptions: RouteTokenOption[];

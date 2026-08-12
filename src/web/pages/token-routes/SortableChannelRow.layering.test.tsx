@@ -110,7 +110,7 @@ describe('SortableChannelRow layering', () => {
     expect(tooltipNodes).toHaveLength(0);
   });
 
-  it('treats channel-management-disabled rows as non-interactive for the drag handle', () => {
+  it('keeps enable toggle when channel management is disabled', () => {
     const channel = buildChannel();
     const root = create(
       <DndContext>
@@ -141,12 +141,56 @@ describe('SortableChannelRow layering', () => {
       </DndContext>,
     );
 
+    const actionLabels = root.root.findAll((node) => node.type === 'button').map((node) => {
+      const children = node.children || [];
+      return children.map((child) => (typeof child === 'string' ? child : '')).join('');
+    });
+
+    expect(actionLabels).toContain('禁用');
+    expect(actionLabels).not.toEqual(expect.arrayContaining(['保存', '站点屏蔽', '移除']));
+  });
+
+  it('keeps group channel operations available while locking only priority drag', () => {
+    const channel = buildChannel();
+    const root = create(
+      <DndContext>
+        <SortableContext items={[channel.id]} strategy={verticalListSortingStrategy}>
+          <SortableChannelRow
+            channel={channel}
+            channelPriorityLocked
+            decisionCandidate={undefined}
+            isExactRoute
+            loadingDecision={false}
+            isSavingPriority={false}
+            tokenOptions={[
+              {
+                id: 501,
+                name: 'shared-token',
+                isDefault: true,
+              },
+            ]}
+            activeTokenId={0}
+            isUpdatingToken={false}
+            onTokenDraftChange={vi.fn()}
+            onSaveToken={vi.fn()}
+            onDeleteChannel={vi.fn()}
+            onToggleEnabled={vi.fn()}
+            onSiteBlockModel={vi.fn()}
+          />
+        </SortableContext>
+      </DndContext>,
+    );
+
     const dragHandle = root.root.find((node) => (
       node.type === 'button'
       && node.props['aria-label'] === '拖拽调整优先级桶'
     ));
+    const actionLabels = root.root.findAll((node) => node.type === 'button').map((node) => {
+      const children = node.children || [];
+      return children.map((child) => (typeof child === 'string' ? child : '')).join('');
+    });
 
     expect(dragHandle.props.disabled).toBe(true);
-    expect(dragHandle.props['data-tooltip']).toBe('该路由当前不可编辑优先级');
+    expect(actionLabels).toEqual(expect.arrayContaining(['禁用', '保存', '站点屏蔽', '移除']));
   });
 });

@@ -165,8 +165,10 @@ export function normalizeChannels(channels: RouteChannel[]): RouteChannel[] {
   return [...(channels || [])].sort((a, b) => {
     const pa = a.priority ?? 0;
     const pb = b.priority ?? 0;
-    if (pa === pb) return (a.id ?? 0) - (b.id ?? 0);
-    return pa - pb;
+    if (pa !== pb) return pa - pb;
+    const enabledRank = Number(b.enabled !== false) - Number(a.enabled !== false);
+    if (enabledRank !== 0) return enabledRank;
+    return (a.id ?? 0) - (b.id ?? 0);
   });
 }
 

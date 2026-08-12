@@ -367,7 +367,7 @@ type SortableChannelShellProps = {
   decisionMap: Map<number, RouteDecisionCandidate>;
   exactRoute: boolean;
   loadingDecision: boolean;
-  channelManagementDisabled: boolean;
+  channelPriorityLocked: boolean;
   routeId: number;
   onTokenDraftChange: (channelId: number, tokenId: number) => void;
   onSaveToken: (routeId: number, channelId: number, accountId: number) => void;
@@ -397,7 +397,7 @@ function SortableChannelShell({
   decisionMap,
   exactRoute,
   loadingDecision,
-  channelManagementDisabled,
+  channelPriorityLocked,
   routeId,
   onTokenDraftChange,
   onSaveToken,
@@ -518,7 +518,7 @@ function SortableChannelShell({
         loadingDecision={loadingDecision}
         isSavingPriority={savingPriority}
         readOnly={readOnlyRoute}
-        channelManagementDisabled={channelManagementDisabled}
+        channelPriorityLocked={channelPriorityLocked}
         mobile={compact}
         tokenOptions={tokenOptions}
         activeTokenId={activeTokenId}
@@ -527,7 +527,7 @@ function SortableChannelShell({
         onSaveToken={() => onSaveToken(routeId, channel.id, channel.accountId)}
         onDeleteChannel={() => onDeleteChannel(channel.id, routeId)}
         onToggleEnabled={(enabled) => onToggleChannelEnabled(channel.id, routeId, enabled)}
-        onSiteBlockModel={channelManagementDisabled ? undefined : () => onSiteBlockModel(channel.id, routeId)}
+        onSiteBlockModel={() => onSiteBlockModel(channel.id, routeId)}
       />
     </div>
   );
@@ -574,7 +574,8 @@ function RouteCardInner({
   const explicitGroupRoute = isExplicitGroupRoute(route);
   const explicitGroupSourceCount = Array.isArray(route.sourceRouteIds) ? route.sourceRouteIds.length : 0;
   const readOnlyRoute = route.kind === 'zero_channel' || route.readOnly === true || route.isVirtual === true;
-  const channelManagementDisabled = explicitGroupRoute;
+  // Group routes still lock priority/add-channel, but existing channels stay operable.
+  const channelPriorityLocked = explicitGroupRoute;
   const title = resolveRouteTitle(route);
   const routingStrategy = normalizeRouteRoutingStrategyValue(route.routingStrategy);
   const routingStrategyDescription = getRouteRoutingStrategyDescription(routingStrategy);
@@ -583,8 +584,8 @@ function RouteCardInner({
   const cachedDecisionTooltip = route.decisionRefreshedAt
     ? `${tr('最近刷新')}: ${formatDateTimeMinuteLocal(route.decisionRefreshedAt)}`
     : undefined;
-  const showAddChannelButton = !readOnlyRoute && !channelManagementDisabled;
-  const showMissingTokenHints = !channelManagementDisabled && (missingTokenSiteItems.length > 0 || missingTokenGroupItems.length > 0);
+  const showAddChannelButton = !readOnlyRoute && !channelPriorityLocked;
+  const showMissingTokenHints = !channelPriorityLocked && (missingTokenSiteItems.length > 0 || missingTokenGroupItems.length > 0);
   const routeUnits = collectRouteUnits(channels);
   const routingStrategyOptions = [
     {
@@ -1205,7 +1206,7 @@ function RouteCardInner({
                             decisionMap={decisionMap}
                             exactRoute={exactRoute}
                             loadingDecision={loadingDecision}
-                            channelManagementDisabled={channelManagementDisabled}
+                            channelPriorityLocked={channelPriorityLocked}
                             routeId={route.id}
                             onTokenDraftChange={onTokenDraftChange}
                             onSaveToken={onSaveToken}

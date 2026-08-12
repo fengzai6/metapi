@@ -32,6 +32,7 @@ export function SortableChannelRow({
   isSavingPriority,
   readOnly = false,
   channelManagementDisabled = false,
+  channelPriorityLocked = false,
   dragInProgress = false,
   mobile = false,
   tokenOptions,
@@ -45,6 +46,7 @@ export function SortableChannelRow({
 }: SortableChannelRowProps) {
   const resolvedPriority = displayPriority ?? channel.priority ?? 0;
   const managementLocked = readOnly || channelManagementDisabled;
+  const priorityLocked = readOnly || channelPriorityLocked;
   const enableToggleLocked = readOnly;
   const suppressTooltips = dragInProgress || dragging;
   const rowTransition = [
@@ -65,8 +67,8 @@ export function SortableChannelRow({
       : 'color-mix(in srgb, var(--color-bg-card) 90%, white 10%)',
     boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.62)',
     color: dragging ? 'var(--color-text-primary)' : 'var(--color-text-muted)',
-    cursor: isSavingPriority || managementLocked ? 'not-allowed' : 'grab',
-    opacity: managementLocked ? 0.65 : 1,
+    cursor: isSavingPriority || priorityLocked ? 'not-allowed' : 'grab',
+    opacity: priorityLocked ? 0.65 : 1,
     transition: 'background-color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease, color 0.16s ease',
   };
 
@@ -120,13 +122,13 @@ export function SortableChannelRow({
             type="button"
             ref={dragHandleRef}
             {...dragHandleProps}
-            disabled={isSavingPriority || managementLocked}
+            disabled={isSavingPriority || priorityLocked}
             className="btn btn-ghost"
             style={{
               marginTop: 2,
               ...dragHandleStyle,
             }}
-            data-tooltip={suppressTooltips ? undefined : (managementLocked ? '该路由当前不可编辑优先级' : '拖拽调整优先级桶')}
+            data-tooltip={suppressTooltips ? undefined : (priorityLocked ? '该路由当前不可编辑优先级' : '拖拽调整优先级桶')}
             aria-label="拖拽调整优先级桶"
           >
             <svg width="12" height="12" fill="currentColor" viewBox="0 0 12 12" aria-hidden>
@@ -372,10 +374,10 @@ export function SortableChannelRow({
           type="button"
           ref={dragHandleRef}
           {...dragHandleProps}
-          disabled={isSavingPriority || managementLocked}
+          disabled={isSavingPriority || priorityLocked}
           className="btn btn-ghost"
           style={dragHandleStyle}
-          data-tooltip={suppressTooltips ? undefined : (managementLocked ? '该路由当前不可编辑优先级' : '拖拽调整优先级桶')}
+          data-tooltip={suppressTooltips ? undefined : (priorityLocked ? '该路由当前不可编辑优先级' : '拖拽调整优先级桶')}
           aria-label="拖拽调整优先级桶"
         >
           <svg width="12" height="12" fill="currentColor" viewBox="0 0 12 12" aria-hidden>
