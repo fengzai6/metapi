@@ -129,10 +129,11 @@ function ensureResponseId(rawId: string): string {
 }
 
 function buildUsagePayload(usage: ReturnType<typeof parseProxyUsage>): Record<string, unknown> {
+  const inputTokens = usage.promptTokensIncludingCache ?? usage.promptTokens;
   const payload: Record<string, unknown> = {
-    input_tokens: usage.promptTokens,
+    input_tokens: inputTokens,
     output_tokens: usage.completionTokens,
-    total_tokens: usage.totalTokens,
+    total_tokens: Math.max(usage.totalTokens, inputTokens + usage.completionTokens),
   };
   const inputDetails: Record<string, unknown> = {};
   if ((usage.cacheReadTokens || 0) > 0) inputDetails.cached_tokens = usage.cacheReadTokens;
@@ -298,6 +299,7 @@ export function collectResponsesFinalPayloadFromSseText(
     cacheReadTokens: 0,
     cacheCreationTokens: 0,
     promptTokensIncludeCache: null as boolean | null,
+    promptTokensIncludingCache: 0,
   };
   let completedPayload: Record<string, unknown> | null = null;
   let terminalStatus: ResponsesTerminalStatus = 'completed';

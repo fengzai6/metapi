@@ -4,7 +4,7 @@ import {
   createAnthropicMessagesAggregateState,
 } from '../../anthropic/messages/aggregator.js';
 import { createProxyStreamLifecycle } from '../../shared/protocolLifecycle.js';
-import { type DownstreamFormat, type ParsedSseEvent } from '../../shared/normalized.js';
+import { type DownstreamFormat, type ParsedSseEvent, type StreamTransformContext } from '../../shared/normalized.js';
 import { createOpenAiChatAggregateState, applyOpenAiChatStreamEvent, finalizeOpenAiChatAggregate } from './aggregator.js';
 import {
   buildNormalizedFinalToOpenAiChatChunks,
@@ -24,6 +24,7 @@ type ChatProxyStreamSessionInput = {
   modelName: string;
   successfulUpstreamPath: string;
   onParsedPayload?: (payload: unknown) => void;
+  getUsage?: () => unknown;
   writeLines: (lines: string[]) => void;
   writeRaw: (chunk: string) => void;
 };
@@ -39,6 +40,47 @@ type ChatProxyStreamResult = {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+function toNonNegativeInt(value: unknown): number {
+  const numberValue = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(numberValue)) return 0;
+  return Math.max(0, Math.trunc(numberValue));
+}
+
+function buildOpenAiUsageChunk(
+  context: StreamTransformContext,
+  usage: unknown,
+): string | null {
+  if (!isRecord(usage)) return null;
+  const promptTokens = toNonNegativeInt(usage.promptTokensIncludingCache ?? usage.promptTokens);
+  const completionTokens = toNonNegativeInt(usage.completionTokens);
+  if (promptTokens <= 0 && completionTokens <= 0) return null;
+
+  const totalTokens = Math.max(
+    toNonNegativeInt(usage.totalTokens),
+    promptTokens + completionTokens,
+  );
+  const usagePayload: Record<string, unknown> = {
+    prompt_tokens: promptTokens,
+    completion_tokens: completionTokens,
+    total_tokens: totalTokens,
+  };
+  const promptDetails: Record<string, unknown> = {};
+  const cacheReadTokens = toNonNegativeInt(usage.cacheReadTokens);
+  const cacheCreationTokens = toNonNegativeInt(usage.cacheCreationTokens);
+  if (cacheReadTokens > 0) promptDetails.cached_tokens = cacheReadTokens;
+  if (cacheCreationTokens > 0) promptDetails.cache_creation_tokens = cacheCreationTokens;
+  if (Object.keys(promptDetails).length > 0) usagePayload.prompt_tokens_details = promptDetails;
+
+  return `data: ${JSON.stringify({
+    id: context.id || `chatcmpl-${Date.now()}`,
+    object: 'chat.completion.chunk',
+    created: context.created,
+    model: context.model,
+    choices: [],
+    usage: usagePayload,
+  })}\n\n`;
 }
 
 function hasNonEmptyString(value: unknown): boolean {
@@ -281,6 +323,16 @@ export function createChatProxyStreamSession(input: ChatProxyStreamSessionInput)
         if (terminalChunk) {
           emitLines([`data: ${JSON.stringify(terminalChunk)}\n\n`], { meaningful: true });
         }
+      }
+    }
+
+    if (
+      input.downstreamFormat === 'openai'
+      && terminalResult.status !== 'failed'
+    ) {
+      const usageChunk = buildOpenAiUsageChunk(streamContext, input.getUsage?.());
+      if (usageChunk) {
+        emitLines([usageChunk], { meaningful: true });
       }
     }
 

@@ -13,4 +13,5 @@ services:
       PORT: ${PORT:-4000}
       DATA_DIR: /app/data
       TZ: ${TZ:-Asia/Shanghai}
+      PROXY_FORCE_STREAM_INCLUDE_USAGE: ${PROXY_FORCE_STREAM_INCLUDE_USAGE:-false}
     restart: unless-stopped

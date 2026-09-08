@@ -134,6 +134,7 @@ export async function completionsProxyRoute(app: FastifyInstance) {
             cacheReadTokens: 0,
             cacheCreationTokens: 0,
             promptTokensIncludeCache: null,
+            promptTokensIncludingCache: 0,
           };
           let sseBuffer = '';
           try {

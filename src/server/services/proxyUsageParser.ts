@@ -5,6 +5,7 @@ interface ParsedProxyUsage {
   cacheReadTokens: number;
   cacheCreationTokens: number;
   promptTokensIncludeCache: boolean | null;
+  promptTokensIncludingCache: number;
 }
 
 const ZERO_USAGE: ParsedProxyUsage = {
@@ -14,6 +15,7 @@ const ZERO_USAGE: ParsedProxyUsage = {
   cacheReadTokens: 0,
   cacheCreationTokens: 0,
   promptTokensIncludeCache: null,
+  promptTokensIncludingCache: 0,
 };
 
 const USAGE_DIRECT_KEYS = [
@@ -252,12 +254,15 @@ function detectPromptTokensIncludeCache(record: Record<string, unknown>): boolea
     const cacheTokens = cacheReadTokens + cacheCreationTokens;
 
     // Some upstreams reuse Anthropic cache field names, but prompt/total already include cache.
-    // Official Anthropic style keeps input as non-cache tokens, so prompt is often << cache.
+    // Only treat input as cache-inclusive when there is an explicit, consistent total:
+    // a missing total_tokens field is ambiguous and is treated as cache-exclusive
+    // (prompt carries only the non-cached tokens).
     if (
       cacheTokens > 0
       && promptTokens > 0
       && promptTokens >= cacheReadTokens
-      && (totalTokens <= 0 || totalTokens <= promptTokens + completionTokens)
+      && totalTokens > 0
+      && totalTokens <= promptTokens + completionTokens
     ) {
       return true;
     }
@@ -339,6 +344,10 @@ function parseUsageRecord(record: Record<string, unknown>): ParsedProxyUsage {
     completionTokens = totalTokens - promptTokens;
   }
 
+  const promptTokensIncludingCache = promptTokensIncludeCache === false
+    ? promptTokens + cacheReadTokens + cacheCreationTokens
+    : promptTokens;
+
   return {
     promptTokens,
     completionTokens,
@@ -346,6 +355,7 @@ function parseUsageRecord(record: Record<string, unknown>): ParsedProxyUsage {
     cacheReadTokens,
     cacheCreationTokens,
     promptTokensIncludeCache,
+    promptTokensIncludingCache,
   };
 }
 
@@ -380,17 +390,28 @@ export function hasProxyUsagePayload(payload: unknown): boolean {
 }
 
 export function mergeProxyUsage(base: ParsedProxyUsage, incoming: ParsedProxyUsage): ParsedProxyUsage {
-  const normalizeUsage = (usage: ParsedProxyUsage): ParsedProxyUsage => ({
-    promptTokens: toPositiveInt(usage.promptTokens),
-    completionTokens: toPositiveInt(usage.completionTokens),
-    totalTokens: Math.max(
-      toPositiveInt(usage.totalTokens),
-      toPositiveInt(usage.promptTokens) + toPositiveInt(usage.completionTokens),
-    ),
-    cacheReadTokens: toPositiveInt(usage.cacheReadTokens),
-    cacheCreationTokens: toPositiveInt(usage.cacheCreationTokens),
-    promptTokensIncludeCache: usage.promptTokensIncludeCache ?? null,
-  });
+  const normalizeUsage = (usage: Omit<ParsedProxyUsage, 'promptTokensIncludingCache'>): ParsedProxyUsage => {
+    const promptTokens = toPositiveInt(usage.promptTokens);
+    const completionTokens = toPositiveInt(usage.completionTokens);
+    const cacheReadTokens = toPositiveInt(usage.cacheReadTokens);
+    const cacheCreationTokens = toPositiveInt(usage.cacheCreationTokens);
+    const promptTokensIncludeCache = usage.promptTokensIncludeCache ?? null;
+    const promptTokensIncludingCache = promptTokensIncludeCache === false
+      ? promptTokens + cacheReadTokens + cacheCreationTokens
+      : promptTokens;
+    return {
+      promptTokens,
+      completionTokens,
+      totalTokens: Math.max(
+        toPositiveInt(usage.totalTokens),
+        promptTokens + completionTokens,
+      ),
+      cacheReadTokens,
+      cacheCreationTokens,
+      promptTokensIncludeCache,
+      promptTokensIncludingCache,
+    };
+  };
   const baseCacheReadTokens = toPositiveInt(base.cacheReadTokens);
   const baseCacheCreationTokens = toPositiveInt(base.cacheCreationTokens);
   const incomingCacheReadTokens = toPositiveInt(incoming.cacheReadTokens);

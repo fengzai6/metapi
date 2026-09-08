@@ -11,6 +11,12 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
+function toNonNegativeInt(value: unknown): number {
+  const numberValue = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(numberValue)) return 0;
+  return Math.max(0, Math.trunc(numberValue));
+}
+
 function mergeUsagePayload(
   usage: unknown,
   normalized: OpenAiChatNormalizedFinalResponse,
@@ -58,20 +64,21 @@ export function buildNormalizedFinalToOpenAiChatPayload(
   usage?: unknown,
 ) {
   const chatNormalized = normalized as OpenAiChatNormalizedFinalResponse;
-  const normalizedUsage = isRecord(usage)
-    && typeof usage.promptTokens === 'number'
-    && typeof usage.completionTokens === 'number'
-    && typeof usage.totalTokens === 'number'
-    ? {
-        promptTokens: usage.promptTokens,
-        completionTokens: usage.completionTokens,
-        totalTokens: usage.totalTokens,
-      }
-    : {
-        promptTokens: 0,
-        completionTokens: 0,
-        totalTokens: 0,
-      };
+  const usageRecord = isRecord(usage) ? usage : null;
+  const promptTokens = usageRecord && typeof usageRecord.promptTokensIncludingCache === 'number'
+    ? usageRecord.promptTokensIncludingCache
+    : (usageRecord && typeof usageRecord.promptTokens === 'number' ? usageRecord.promptTokens : 0);
+  const completionTokens = usageRecord && typeof usageRecord.completionTokens === 'number'
+    ? usageRecord.completionTokens
+    : 0;
+  const normalizedUsage = {
+    promptTokens,
+    completionTokens,
+    totalTokens: Math.max(
+      usageRecord && typeof usageRecord.totalTokens === 'number' ? usageRecord.totalTokens : 0,
+      promptTokens + completionTokens,
+    ),
+  };
   const payload = serializeFinalResponse(
     'openai',
     normalized,
@@ -131,6 +138,25 @@ export function buildNormalizedFinalToOpenAiChatPayload(
     payload.usage = {
       ...(isRecord(payload.usage) ? payload.usage : {}),
       ...mergedUsage,
+    };
+  }
+
+  // Surface the cache breakdown on the OpenAI usage payload so downstream clients
+  // see prompt_tokens as the full input (already inclusive of cache) while still
+  // being able to distinguish cached tokens via prompt_tokens_details.cached_tokens.
+  const cacheReadTokens = usageRecord ? toNonNegativeInt(usageRecord.cacheReadTokens) : 0;
+  const cacheCreationTokens = usageRecord ? toNonNegativeInt(usageRecord.cacheCreationTokens) : 0;
+  if (cacheReadTokens > 0 || cacheCreationTokens > 0) {
+    const currentUsage = isRecord(payload.usage) ? payload.usage : {};
+    const currentDetails = isRecord(currentUsage.prompt_tokens_details)
+      ? currentUsage.prompt_tokens_details
+      : {};
+    const promptDetails: Record<string, unknown> = { ...currentDetails };
+    if (cacheReadTokens > 0) promptDetails.cached_tokens = cacheReadTokens;
+    if (cacheCreationTokens > 0) promptDetails.cache_creation_tokens = cacheCreationTokens;
+    payload.usage = {
+      ...currentUsage,
+      prompt_tokens_details: promptDetails,
     };
   }
 

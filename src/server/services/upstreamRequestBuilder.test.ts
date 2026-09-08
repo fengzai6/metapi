@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { config } from '../config.js';
 import {
   buildClaudeCountTokensUpstreamRequest,
   buildUpstreamEndpointRequest,
@@ -154,6 +155,82 @@ describe('upstreamRequestBuilder', () => {
     expect(request.body).not.toHaveProperty('prompt_cache_key');
     expect(request.body).not.toHaveProperty('max_tokens');
     expect(request.body).not.toHaveProperty('maxTokens');
+  });
+
+  it('forces stream_options.include_usage on streaming chat upstream requests when enabled', () => {
+    const original = config.proxyForceStreamIncludeUsage;
+    config.proxyForceStreamIncludeUsage = true;
+    try {
+      const request = buildUpstreamEndpointRequest({
+        endpoint: 'chat',
+        modelName: 'upstream-gpt',
+        stream: true,
+        tokenValue: 'sk-test',
+        sitePlatform: 'openai',
+        siteUrl: 'https://example.com',
+        openaiBody: {
+          model: 'gpt-5.2',
+          messages: [{ role: 'user', content: 'hello' }],
+        },
+        downstreamFormat: 'openai',
+      });
+
+      expect(request.body.stream_options).toEqual({ include_usage: true });
+    } finally {
+      config.proxyForceStreamIncludeUsage = original;
+    }
+  });
+
+  it('preserves existing stream_options when forcing include_usage', () => {
+    const original = config.proxyForceStreamIncludeUsage;
+    config.proxyForceStreamIncludeUsage = true;
+    try {
+      const request = buildUpstreamEndpointRequest({
+        endpoint: 'chat',
+        modelName: 'upstream-gpt',
+        stream: true,
+        tokenValue: 'sk-test',
+        sitePlatform: 'openai',
+        siteUrl: 'https://example.com',
+        openaiBody: {
+          model: 'gpt-5.2',
+          messages: [{ role: 'user', content: 'hello' }],
+          stream_options: { include_obfuscation: true },
+        },
+        downstreamFormat: 'openai',
+      });
+
+      expect(request.body.stream_options).toEqual({
+        include_obfuscation: true,
+        include_usage: true,
+      });
+    } finally {
+      config.proxyForceStreamIncludeUsage = original;
+    }
+  });
+
+  it('leaves stream_options untouched for streaming chat upstream requests when disabled', () => {
+    const original = config.proxyForceStreamIncludeUsage;
+    config.proxyForceStreamIncludeUsage = false;
+    try {
+      const request = buildUpstreamEndpointRequest({
+        endpoint: 'chat',
+        modelName: 'upstream-gpt',
+        stream: true,
+        tokenValue: 'sk-test',
+        sitePlatform: 'openai',
+        siteUrl: 'https://example.com',
+        openaiBody: {
+          model: 'gpt-5.2',
+          messages: [{ role: 'user', content: 'hello' }],
+        },
+        downstreamFormat: 'openai',
+      });
+
+      expect(request.body.stream_options).toBeUndefined();
+    } finally {
+      config.proxyForceStreamIncludeUsage = original;
+    }
   });
 
   it('merges body betas with existing anthropic-beta headers for Claude count_tokens', () => {

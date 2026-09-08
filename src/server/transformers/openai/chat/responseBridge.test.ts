@@ -83,6 +83,39 @@ describe('openai chat response bridge', () => {
     });
   });
 
+  it('reports cache-inclusive prompt tokens when usage carries cache separately', () => {
+    const normalized = {
+      id: 'chatcmpl-cache-1',
+      model: 'gpt-5',
+      created: 123,
+      content: 'hi',
+      reasoningContent: '',
+      finishReason: 'stop',
+      toolCalls: [],
+    };
+
+    const payload = buildNormalizedFinalToOpenAiChatPayload(normalized as any, {
+      promptTokens: 1516,
+      completionTokens: 1019,
+      totalTokens: 2535,
+      cacheReadTokens: 240256,
+      cacheCreationTokens: 0,
+      promptTokensIncludeCache: false,
+      promptTokensIncludingCache: 241772,
+    });
+
+    expect(payload).toMatchObject({
+      usage: {
+        prompt_tokens: 241772,
+        completion_tokens: 1019,
+        total_tokens: 242791,
+        prompt_tokens_details: {
+          cached_tokens: 240256,
+        },
+      },
+    });
+  });
+
   it('preserves tool-call semantics when bridging normalized tool-turn finals back to chat payloads', () => {
     const normalized = {
       id: 'chatcmpl-tool-1',

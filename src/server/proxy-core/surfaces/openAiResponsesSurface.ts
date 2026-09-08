@@ -920,6 +920,7 @@ export async function handleOpenAiResponsesSurfaceRequest(
             cacheReadTokens: 0,
             cacheCreationTokens: 0,
             promptTokensIncludeCache: null,
+            promptTokensIncludingCache: 0,
           };
           let upstreamUsagePresent = false;
           const writeLines = (lines: string[]) => {

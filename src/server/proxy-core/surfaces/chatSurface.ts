@@ -593,6 +593,7 @@ export async function handleChatSurfaceRequest(
           cacheReadTokens: 0,
           cacheCreationTokens: 0,
           promptTokensIncludeCache: null,
+          promptTokensIncludingCache: 0,
         };
         let upstreamUsagePresent = false;
         const recordStreamSuccess = async (latencyMs: number, streamRawText?: string) => {
@@ -648,6 +649,7 @@ export async function handleChatSurfaceRequest(
               parsedUsage = mergeProxyUsage(parsedUsage, parseProxyUsage(payload));
             }
           },
+          getUsage: () => parsedUsage,
           writeLines,
           writeRaw: (chunk) => {
             startSseResponse();

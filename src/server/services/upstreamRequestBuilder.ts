@@ -717,11 +717,18 @@ export function buildUpstreamEndpointRequest(input: {
   }
 
   const headers = ensureStreamAcceptHeader(commonHeaders, input.stream);
-  const chatBody = {
+  const chatBody: Record<string, unknown> = {
     ...openaiBody,
     model: input.modelName,
     stream: input.stream,
   };
+  if (input.stream && config.proxyForceStreamIncludeUsage) {
+    const existingStreamOptions = isRecord(chatBody.stream_options) ? chatBody.stream_options : {};
+    chatBody.stream_options = {
+      ...existingStreamOptions,
+      include_usage: true,
+    };
+  }
   const configuredChatBody = applyConfiguredPayloadRules(
     input.downstreamFormat === 'responses'
       ? sanitizeResponsesFallbackChatBody(chatBody)

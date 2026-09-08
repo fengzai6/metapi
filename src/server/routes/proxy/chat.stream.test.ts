@@ -206,6 +206,40 @@ describe('chat proxy stream behavior', () => {
     expect(recordFailureMock).not.toHaveBeenCalled();
   });
 
+  it('synthesizes a final usage chunk before [DONE] for streamed chat completions', async () => {
+    const encoder = new TextEncoder();
+    const upstreamBody = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode('data: {"id":"chatcmpl-usage-synth","model":"upstream-gpt","choices":[{"index":0,"delta":{"role":"assistant","content":"hi"},"finish_reason":"stop"}],"usage":{"prompt_tokens":11,"completion_tokens":7,"total_tokens":18}}\n\n'));
+        controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+        controller.close();
+      },
+    });
+
+    fetchMock.mockResolvedValue(new Response(upstreamBody, {
+      status: 200,
+      headers: { 'content-type': 'text/event-stream; charset=utf-8' },
+    }));
+
+    const response = await app.inject({
+      method: 'POST',
+      url: '/v1/chat/completions',
+      payload: {
+        model: 'gpt-4o-mini',
+        stream: true,
+        messages: [{ role: 'user', content: 'hi' }],
+      },
+    });
+
+    expect(response.statusCode, response.body).toBe(200);
+    const body = response.body;
+    expect(body).toContain('"choices":[]');
+    expect(body).toContain('"prompt_tokens":11');
+    expect(body).toContain('"completion_tokens":7');
+    expect(body).toContain('"total_tokens":18');
+    expect(body.indexOf('"choices":[]')).toBeLessThan(body.indexOf('data: [DONE]'));
+  });
+
   it('decodes zstd-compressed non-stream chat responses before serializing downstream JSON', async () => {
     const payload = JSON.stringify({
       id: 'chatcmpl-zstd',

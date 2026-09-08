@@ -23,6 +23,7 @@ describe('proxyUsageParser', () => {
       cacheReadTokens: 0,
       cacheCreationTokens: 0,
       promptTokensIncludeCache: null,
+      promptTokensIncludingCache: 123,
     });
   });
 
@@ -41,6 +42,7 @@ describe('proxyUsageParser', () => {
       cacheReadTokens: 0,
       cacheCreationTokens: 0,
       promptTokensIncludeCache: null,
+      promptTokensIncludingCache: 80,
     });
   });
 
@@ -60,6 +62,7 @@ describe('proxyUsageParser', () => {
       cacheReadTokens: 0,
       cacheCreationTokens: 0,
       promptTokensIncludeCache: null,
+      promptTokensIncludingCache: 12,
     });
   });
 
@@ -85,6 +88,7 @@ describe('proxyUsageParser', () => {
       cacheReadTokens: 0,
       cacheCreationTokens: 0,
       promptTokensIncludeCache: null,
+      promptTokensIncludingCache: 210,
     });
   });
 
@@ -108,6 +112,7 @@ describe('proxyUsageParser', () => {
       cacheReadTokens: 3,
       cacheCreationTokens: 0,
       promptTokensIncludeCache: true,
+      promptTokensIncludingCache: 10,
     });
   });
 
@@ -128,6 +133,7 @@ describe('proxyUsageParser', () => {
       cacheReadTokens: 1000,
       cacheCreationTokens: 40,
       promptTokensIncludeCache: false,
+      promptTokensIncludingCache: 1160,
     });
   });
 
@@ -148,6 +154,7 @@ describe('proxyUsageParser', () => {
       cacheReadTokens: 800,
       cacheCreationTokens: 0,
       promptTokensIncludeCache: true,
+      promptTokensIncludingCache: 1000,
     });
   });
 
@@ -178,6 +185,7 @@ describe('proxyUsageParser', () => {
       cacheReadTokens: 0,
       cacheCreationTokens: 0,
       promptTokensIncludeCache: null,
+      promptTokensIncludingCache: 90,
     });
   });
 

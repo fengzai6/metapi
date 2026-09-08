@@ -46,6 +46,22 @@ function parseSerializedSse(lines: string[]): Array<{ index: number; payload: Re
     .filter((item): item is { index: number; payload: Record<string, unknown> } => !!item);
 }
 
+function buildMergedUsagePayload(
+  event: OpenAiChatNormalizedStreamEvent,
+): Record<string, unknown> | undefined {
+  if (!event.usagePayload && !event.usageDetails) return undefined;
+  const merged: Record<string, unknown> = {
+    ...(isRecord(event.usagePayload) ? event.usagePayload : {}),
+    ...(event.usageDetails?.prompt_tokens_details
+      ? { prompt_tokens_details: event.usageDetails.prompt_tokens_details }
+      : {}),
+    ...(event.usageDetails?.completion_tokens_details
+      ? { completion_tokens_details: event.usageDetails.completion_tokens_details }
+      : {}),
+  };
+  return Object.keys(merged).length > 0 ? merged : undefined;
+}
+
 export const openAiChatStream = {
   createContext(modelName: string): StreamTransformContext {
     return createStreamTransformContext(modelName);
@@ -172,7 +188,21 @@ export const openAiChatStream = {
     }
 
     const parsedEvents = parseSerializedSse(lines);
-    if (parsedEvents.length <= 0) return lines;
+    if (parsedEvents.length <= 0) {
+      // A usage-only event (e.g. the standard OpenAI include_usage final chunk with
+      // empty choices) has no delta/finish_reason to serialize onto, so build a
+      // dedicated chunk carrying the usage instead of dropping it.
+      const usage = buildMergedUsagePayload(event);
+      if (!usage) return lines;
+      return [`data: ${JSON.stringify({
+        id: context.id || `chatcmpl-${Date.now()}`,
+        object: 'chat.completion.chunk',
+        created: context.created,
+        model: context.model,
+        choices: [],
+        usage,
+      })}\n\n`];
+    }
 
     for (const parsed of parsedEvents) {
       const payload = parsed.payload;
@@ -185,16 +215,9 @@ export const openAiChatStream = {
         firstChoice.delta.annotations = event.annotations;
       }
 
-      if (event.usagePayload || event.usageDetails) {
-        payload.usage = {
-          ...(isRecord(event.usagePayload) ? event.usagePayload : {}),
-          ...(event.usageDetails?.prompt_tokens_details
-            ? { prompt_tokens_details: event.usageDetails.prompt_tokens_details }
-            : {}),
-          ...(event.usageDetails?.completion_tokens_details
-            ? { completion_tokens_details: event.usageDetails.completion_tokens_details }
-            : {}),
-        };
+      const usage = buildMergedUsagePayload(event);
+      if (usage) {
+        payload.usage = usage;
       }
 
       lines[parsed.index] = `data: ${JSON.stringify(payload)}\n\n`;

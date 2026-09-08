@@ -156,11 +156,14 @@ function readPromptTokensIncludeCache(record: AnthropicRecord, cacheRead: {
     const cacheTokens = cacheRead.cacheReadInputTokens + cacheCreationInputTokens;
 
     // Some upstreams reuse Anthropic field names but prompt/total already include cache.
+    // Only treat input as cache-inclusive when there is an explicit, consistent total:
+    // a missing total_tokens field is ambiguous and is treated as cache-exclusive.
     if (
       cacheTokens > 0
       && inputTokens > 0
       && inputTokens >= cacheRead.cacheReadInputTokens
-      && (totalTokens <= 0 || totalTokens <= inputTokens + completionTokens)
+      && totalTokens > 0
+      && totalTokens <= inputTokens + completionTokens
     ) {
       return true;
     }

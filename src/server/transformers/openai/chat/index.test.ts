@@ -579,6 +579,61 @@ describe('openAiChatTransformer.stream', () => {
     });
   });
 
+  it('folds anthropic-style cache tokens into prompt_tokens for streamed usage chunks', () => {
+    const context = openAiChatTransformer.createStreamContext('gpt-5');
+    const event = openAiChatTransformer.transformStreamEvent({
+      type: 'message_delta',
+      delta: { stop_reason: 'end_turn' },
+      usage: {
+        input_tokens: 1516,
+        output_tokens: 1019,
+        cache_read_input_tokens: 240256,
+      },
+    }, context, 'gpt-5');
+
+    const payloads = parseSsePayloads(
+      openAiChatTransformer.serializeStreamEvent(event, context, createClaudeDownstreamContext()),
+    );
+
+    expect(payloads[0]).toMatchObject({
+      usage: {
+        prompt_tokens: 241772,
+        completion_tokens: 1019,
+        prompt_tokens_details: {
+          cached_tokens: 240256,
+        },
+      },
+    });
+  });
+
+  it('forwards usage-only stream chunks with empty choices instead of dropping them', () => {
+    const context = openAiChatTransformer.createStreamContext('gpt-5');
+    const event = openAiChatTransformer.transformStreamEvent({
+      id: 'chatcmpl-usage-only',
+      model: 'gpt-5',
+      choices: [],
+      usage: {
+        prompt_tokens: 11,
+        completion_tokens: 7,
+        total_tokens: 18,
+      },
+    }, context, 'gpt-5');
+
+    const payloads = parseSsePayloads(
+      openAiChatTransformer.serializeStreamEvent(event, context, createClaudeDownstreamContext()),
+    );
+
+    expect(payloads).toHaveLength(1);
+    expect(payloads[0]).toMatchObject({
+      choices: [],
+      usage: {
+        prompt_tokens: 11,
+        completion_tokens: 7,
+        total_tokens: 18,
+      },
+    });
+  });
+
   it('serializes response.incomplete terminal events with sub2api-like finish reasons', () => {
     const context = openAiChatTransformer.createStreamContext('gpt-5');
 

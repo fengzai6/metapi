@@ -57,6 +57,12 @@ function toFiniteNumber(value: unknown): number | undefined {
   return undefined;
 }
 
+function toNonNegativeInt(value: unknown): number {
+  const numeric = toFiniteNumber(value);
+  if (numeric === undefined) return 0;
+  return Math.max(0, Math.trunc(numeric));
+}
+
 function toNumericRecord(value: unknown): Record<string, number> | undefined {
   if (!isRecord(value)) return undefined;
   const entries = Object.entries(value)
@@ -435,24 +441,124 @@ export function mergeChatUsageDetails(
   };
 }
 
+function resolveUsageCacheBreakdown(usage: Record<string, unknown>): {
+  cacheReadTokens: number;
+  cacheCreationTokens: number;
+  promptIncludesCache: boolean;
+} {
+  const cachedAlias = Math.max(
+    toNonNegativeInt(usage.cached_tokens),
+    toNonNegativeInt(usage.cachedTokens),
+  );
+  const hasCachedAlias = usage.cached_tokens !== undefined || usage.cachedTokens !== undefined;
+  const explicitCacheRead = Math.max(
+    toNonNegativeInt(usage.cache_read_input_tokens),
+    toNonNegativeInt(usage.cacheReadInputTokens),
+    toNonNegativeInt(usage.cache_read_tokens),
+    toNonNegativeInt(usage.cacheReadTokens),
+    toNonNegativeInt(usage.prompt_cache_hit_tokens),
+    toNonNegativeInt(usage.promptCacheHitTokens),
+  );
+  const hasExplicitCacheRead = (
+    usage.cache_read_input_tokens !== undefined
+    || usage.cacheReadInputTokens !== undefined
+    || usage.cache_read_tokens !== undefined
+    || usage.cacheReadTokens !== undefined
+    || usage.prompt_cache_hit_tokens !== undefined
+    || usage.promptCacheHitTokens !== undefined
+  );
+  const detailsCached = Math.max(
+    toNonNegativeInt((usage.prompt_tokens_details as Record<string, unknown> | undefined)?.cached_tokens),
+    toNonNegativeInt((usage.promptTokensDetails as Record<string, unknown> | undefined)?.cachedTokens),
+    toNonNegativeInt((usage.input_tokens_details as Record<string, unknown> | undefined)?.cached_tokens),
+    toNonNegativeInt((usage.inputTokensDetails as Record<string, unknown> | undefined)?.cachedTokens),
+  );
+  const cacheReadTokens = Math.max(cachedAlias, explicitCacheRead, detailsCached);
+  const cacheCreationTokens = Math.max(
+    toNonNegativeInt(usage.cache_creation_input_tokens),
+    toNonNegativeInt(usage.cacheCreationInputTokens),
+    toNonNegativeInt(usage.cache_creation_tokens),
+    toNonNegativeInt(usage.cacheCreationTokens),
+    toNonNegativeInt((usage.prompt_tokens_details as Record<string, unknown> | undefined)?.cache_creation_tokens),
+    toNonNegativeInt((usage.promptTokensDetails as Record<string, unknown> | undefined)?.cacheCreationTokens),
+    toNonNegativeInt((usage.input_tokens_details as Record<string, unknown> | undefined)?.cache_creation_tokens),
+    toNonNegativeInt((usage.inputTokensDetails as Record<string, unknown> | undefined)?.cacheCreationTokens),
+  );
+
+  // A moonshot-style cached_tokens alias without an explicit anthropic cache_read
+  // field means prompt_tokens already includes cache.
+  const promptIncludesCache = hasCachedAlias && !hasExplicitCacheRead && detailsCached <= 0;
+
+  return { cacheReadTokens, cacheCreationTokens, promptIncludesCache };
+}
+
 export function extractUsagePayload(payload: Record<string, unknown>): Record<string, unknown> | undefined {
-  const usage = asRecord(payload.usage) ?? asRecord(asRecord(payload.response)?.usage);
+  const usage = asRecord(payload.usage)
+    ?? asRecord(asRecord(payload.message)?.usage)
+    ?? asRecord(asRecord(payload.response)?.usage);
   if (!usage) return undefined;
   const mappedUsage = cloneJson(usage);
 
-  const promptTokens = mappedUsage.prompt_tokens ?? mappedUsage.input_tokens;
-  const completionTokens = mappedUsage.completion_tokens ?? mappedUsage.output_tokens;
-  if (promptTokens !== undefined) mappedUsage.prompt_tokens = promptTokens;
-  if (completionTokens !== undefined) mappedUsage.completion_tokens = completionTokens;
+  const rawPromptTokenValue = mappedUsage.prompt_tokens ?? mappedUsage.input_tokens;
+  const rawCompletionTokenValue = mappedUsage.completion_tokens ?? mappedUsage.output_tokens;
+  const rawPromptTokens = toNonNegativeInt(rawPromptTokenValue);
+  const rawCompletionTokens = toNonNegativeInt(rawCompletionTokenValue);
+  const totalTokensValue = mappedUsage.total_tokens ?? mappedUsage.totalTokens;
+  const totalTokensRaw = toNonNegativeInt(totalTokensValue);
+
+  const { cacheReadTokens, cacheCreationTokens, promptIncludesCache } = resolveUsageCacheBreakdown(mappedUsage);
+
+  // When upstream reports cache separately (anthropic-style exclusive prompt), fold it
+  // back into prompt_tokens so downstream OpenAI clients see full input usage and can
+  // trigger context auto-compaction correctly.
+  let promptTokens = rawPromptTokens;
+  if (!promptIncludesCache && (cacheReadTokens > 0 || cacheCreationTokens > 0)) {
+    const totalProvesInclusive = totalTokensValue !== undefined
+      && totalTokensRaw > 0
+      && rawPromptTokens >= cacheReadTokens
+      && totalTokensRaw <= rawPromptTokens + rawCompletionTokens;
+    if (!totalProvesInclusive) {
+      promptTokens = rawPromptTokens + cacheReadTokens + cacheCreationTokens;
+    }
+  }
+
+  if (rawPromptTokenValue !== undefined) mappedUsage.prompt_tokens = promptTokens;
+  if (rawCompletionTokenValue !== undefined) mappedUsage.completion_tokens = rawCompletionTokens;
+  if (promptTokens !== rawPromptTokens && totalTokensValue !== undefined) {
+    // Keep total_tokens consistent with the cache-inclusive prompt_tokens we just wrote.
+    mappedUsage.total_tokens = promptTokens + rawCompletionTokens;
+  }
   delete mappedUsage.input_tokens;
   delete mappedUsage.output_tokens;
 
-  const promptDetails = mappedUsage.prompt_tokens_details ?? mappedUsage.input_tokens_details;
-  const completionDetails = mappedUsage.completion_tokens_details ?? mappedUsage.output_tokens_details;
-  if (promptDetails !== undefined) mappedUsage.prompt_tokens_details = cloneJson(promptDetails);
-  if (completionDetails !== undefined) mappedUsage.completion_tokens_details = cloneJson(completionDetails);
+  const promptDetails = toNumericRecord(
+    mappedUsage.prompt_tokens_details ?? mappedUsage.input_tokens_details,
+  ) ?? {};
+  if (cacheReadTokens > 0) promptDetails.cached_tokens = cacheReadTokens;
+  if (cacheCreationTokens > 0) promptDetails.cache_creation_tokens = cacheCreationTokens;
+  if (Object.keys(promptDetails).length > 0) {
+    mappedUsage.prompt_tokens_details = promptDetails;
+  }
+  const completionDetails = toNumericRecord(
+    mappedUsage.completion_tokens_details ?? mappedUsage.output_tokens_details,
+  );
+  if (completionDetails !== undefined) mappedUsage.completion_tokens_details = completionDetails;
   delete mappedUsage.input_tokens_details;
   delete mappedUsage.output_tokens_details;
+
+  // Remove anthropic cache field names that no longer belong in an OpenAI usage payload.
+  delete mappedUsage.cache_read_input_tokens;
+  delete mappedUsage.cacheReadInputTokens;
+  delete mappedUsage.cache_read_tokens;
+  delete mappedUsage.cacheReadTokens;
+  delete mappedUsage.cache_creation_input_tokens;
+  delete mappedUsage.cacheCreationInputTokens;
+  delete mappedUsage.cache_creation_tokens;
+  delete mappedUsage.cacheCreationTokens;
+  delete mappedUsage.cached_tokens;
+  delete mappedUsage.cachedTokens;
+  delete mappedUsage.prompt_cache_hit_tokens;
+  delete mappedUsage.promptCacheHitTokens;
 
   return mappedUsage;
 }
