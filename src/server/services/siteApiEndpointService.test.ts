@@ -12,6 +12,7 @@ describe('siteApiEndpointService', () => {
   let schema: DbModule['schema'];
   let selectSiteApiEndpointTarget: SiteApiEndpointServiceModule['selectSiteApiEndpointTarget'];
   let recordSiteApiEndpointFailure: SiteApiEndpointServiceModule['recordSiteApiEndpointFailure'];
+  let clearAllSiteApiEndpointCooldowns: SiteApiEndpointServiceModule['clearAllSiteApiEndpointCooldowns'];
   let recordSiteApiEndpointSuccess: SiteApiEndpointServiceModule['recordSiteApiEndpointSuccess'];
   let dataDir = '';
 
@@ -27,6 +28,7 @@ describe('siteApiEndpointService', () => {
     schema = dbModule.schema;
     selectSiteApiEndpointTarget = serviceModule.selectSiteApiEndpointTarget;
     recordSiteApiEndpointFailure = serviceModule.recordSiteApiEndpointFailure;
+    clearAllSiteApiEndpointCooldowns = serviceModule.clearAllSiteApiEndpointCooldowns;
     recordSiteApiEndpointSuccess = serviceModule.recordSiteApiEndpointSuccess;
   });
 
@@ -136,7 +138,7 @@ describe('siteApiEndpointService', () => {
     });
   });
 
-  it('skips disabled endpoints and endpoints that are still cooling down', async () => {
+  it('skips disabled endpoints and ignores old endpoint cooldowns', async () => {
     const site = await db.insert(schema.sites).values({
       name: 'filtered-site',
       url: 'https://panel.example.com',
@@ -171,12 +173,12 @@ describe('siteApiEndpointService', () => {
 
     expect(selected).toMatchObject({
       kind: 'endpoint',
-      baseUrl: 'https://api-ready.example.com',
+      baseUrl: 'https://api-cooling.example.com',
       configuredEndpointCount: 3,
     });
   });
 
-  it('returns null when the site has configured api endpoints but none are currently eligible', async () => {
+  it('keeps configured cooling endpoints eligible', async () => {
     const site = await db.insert(schema.sites).values({
       name: 'exhausted-site',
       url: 'https://panel.example.com',
@@ -202,10 +204,13 @@ describe('siteApiEndpointService', () => {
 
     const selected = await selectSiteApiEndpointTarget(site, '2026-03-31T12:00:00.000Z');
 
-    expect(selected).toBeNull();
+    expect(selected).toMatchObject({
+      kind: 'endpoint',
+      baseUrl: 'https://api-cooling.example.com',
+    });
   });
 
-  it('records retryable failures with a 3-minute cooldown', async () => {
+  it('records retryable endpoint failures without cooldown', async () => {
     const site = await db.insert(schema.sites).values({
       name: 'retryable-site',
       url: 'https://panel.example.com',
@@ -228,7 +233,7 @@ describe('siteApiEndpointService', () => {
     expect(result).toMatchObject({
       retryable: true,
       rotateToNextEndpoint: true,
-      cooldownUntil: '2026-03-31T12:03:00.000Z',
+      cooldownUntil: null,
       failureReason: 'HTTP 502: Bad gateway',
     });
 
@@ -236,7 +241,7 @@ describe('siteApiEndpointService', () => {
       .where(eq(schema.siteApiEndpoints.id, endpoint.id))
       .get();
     expect(stored).toMatchObject({
-      cooldownUntil: '2026-03-31T12:03:00.000Z',
+      cooldownUntil: null,
       lastFailedAt: '2026-03-31T12:00:00.000Z',
       lastFailureReason: 'HTTP 502: Bad gateway',
     });
@@ -264,7 +269,7 @@ describe('siteApiEndpointService', () => {
     expect(result).toMatchObject({
       retryable: true,
       rotateToNextEndpoint: true,
-      cooldownUntil: '2026-03-31T12:03:00.000Z',
+      cooldownUntil: null,
       failureReason: 'HTTP 502: upstream temporarily unavailable',
     });
   });
@@ -336,5 +341,27 @@ describe('siteApiEndpointService', () => {
       lastSelectedAt: '2026-03-31T12:01:00.000Z',
       lastFailureReason: null,
     });
+  });
+
+  it('clears persisted endpoint cooldowns in bulk', async () => {
+    const site = await db.insert(schema.sites).values({
+      name: 'bulk-clear-site',
+      url: 'https://panel.example.com',
+      platform: 'new-api',
+      status: 'active',
+    }).returning().get();
+    const endpoint = await db.insert(schema.siteApiEndpoints).values({
+      siteId: site.id,
+      url: 'https://api-bulk-clear.example.com',
+      enabled: true,
+      cooldownUntil: '2099-01-01T00:00:00.000Z',
+    }).returning().get();
+
+    await clearAllSiteApiEndpointCooldowns();
+
+    const stored = await db.select().from(schema.siteApiEndpoints)
+      .where(eq(schema.siteApiEndpoints.id, endpoint.id))
+      .get();
+    expect(stored?.cooldownUntil).toBeNull();
   });
 });

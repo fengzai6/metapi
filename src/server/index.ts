@@ -26,6 +26,8 @@ import { updateCenterRoutes } from './routes/api/updateCenter.js';
 import { proxyRoutes } from './routes/proxy/router.js';
 import { startScheduler } from './services/checkinScheduler.js';
 import * as routeRefreshWorkflow from './services/routeRefreshWorkflow.js';
+import { clearProxyFailureCooldownState } from './services/tokenRouter.js';
+import { clearAllSiteApiEndpointCooldowns } from './services/siteApiEndpointService.js';
 import { startProxyFileRetentionService, stopProxyFileRetentionService } from './services/proxyFileRetentionService.js';
 import { setLegacyProxyLogRetentionFallbackEnabled, stopProxyLogRetentionService } from './services/proxyLogRetentionService.js';
 import { buildStartupSummaryLines } from './services/startupInfo.js';
@@ -191,6 +193,8 @@ try {
   await ensureDefaultSitesSeeded();
   await ensureOauthIdentityBackfill();
   await routeRefreshWorkflow.rebuildRoutesOnly();
+  await clearProxyFailureCooldownState();
+  await clearAllSiteApiEndpointCooldowns();
 
   console.log('Loaded runtime settings overrides');
 } catch (error) {

@@ -19,8 +19,6 @@ const NETWORK_FAILURE_PATTERNS = [
   ...RETRYABLE_TIMEOUT_PATTERNS,
 ];
 
-export const SITE_API_ENDPOINT_COOLDOWN_MS = 3 * 60 * 1000;
-
 type SiteRow = typeof schema.sites.$inferSelect;
 type SiteApiEndpointRow = typeof schema.siteApiEndpoints.$inferSelect;
 
@@ -99,10 +97,6 @@ function compareNullableTimeAsc(left?: string | null, right?: string | null): nu
   return left.localeCompare(right);
 }
 
-function isEndpointCoolingDown(endpoint: SiteApiEndpointRow, nowIso: string): boolean {
-  return !!endpoint.cooldownUntil && endpoint.cooldownUntil > nowIso;
-}
-
 function extractFailureMessage(input: SiteApiEndpointFailureInput): string {
   const direct = typeof input.message === 'string' ? input.message.trim() : '';
   if (direct) return direct;
@@ -143,7 +137,7 @@ export function classifySiteApiEndpointFailure(
 
   if (status !== null) {
     if (RETRYABLE_STATUS_CODES.has(status)) {
-      return { retryable: true, rotateToNextEndpoint: true, cooldown: true, failureReason };
+      return { retryable: true, rotateToNextEndpoint: true, cooldown: false, failureReason };
     }
     if (NON_RETRYABLE_STATUS_CODES.has(status)) {
       return { retryable: false, rotateToNextEndpoint: false, cooldown: false, failureReason };
@@ -160,6 +154,7 @@ export function classifySiteApiEndpointFailure(
 export async function selectSiteApiEndpointTarget(
   site: SiteRow,
   now?: string | Date,
+  excludeEndpointIds?: ReadonlySet<number>,
 ): Promise<SiteApiEndpointTarget | null> {
   const nowIso = toIsoTimestamp(now);
   const endpoints = await db.select().from(schema.siteApiEndpoints)
@@ -179,7 +174,7 @@ export async function selectSiteApiEndpointTarget(
   }
 
   const eligible = endpoints
-    .filter((endpoint) => (endpoint.enabled ?? true) && !isEndpointCoolingDown(endpoint, nowIso))
+    .filter((endpoint) => (endpoint.enabled ?? true) && !excludeEndpointIds?.has(endpoint.id))
     .sort((left, right) => {
       const sortOrder = (left.sortOrder ?? 0) - (right.sortOrder ?? 0);
       if (sortOrder !== 0) return sortOrder;
@@ -225,9 +220,7 @@ export async function recordSiteApiEndpointFailure(
 ): Promise<RecordedSiteApiEndpointFailure> {
   const nowIso = toIsoTimestamp(now);
   const disposition = classifySiteApiEndpointFailure(input);
-  const cooldownUntil = disposition.cooldown
-    ? new Date(Date.parse(nowIso) + SITE_API_ENDPOINT_COOLDOWN_MS).toISOString()
-    : null;
+  const cooldownUntil = null;
 
   await db.update(schema.siteApiEndpoints).set({
     cooldownUntil,
@@ -266,6 +259,13 @@ export async function clearSiteApiEndpointCooldown(
   return updated || null;
 }
 
+export async function clearAllSiteApiEndpointCooldowns(now?: string | Date): Promise<void> {
+  await db.update(schema.siteApiEndpoints).set({
+    cooldownUntil: null,
+    updatedAt: toIsoTimestamp(now),
+  }).run();
+}
+
 export async function recordSiteApiEndpointSuccess(
   endpointId: number,
   now?: string | Date,
@@ -287,7 +287,7 @@ export async function runWithSiteApiEndpointPool<T>(
   let lastError: unknown;
 
   while (true) {
-    const target = await selectSiteApiEndpointTarget(site);
+    const target = await selectSiteApiEndpointTarget(site, undefined, attemptedEndpointIds);
     if (!target) {
       if (lastError) throw lastError;
       throw new Error('当前站点的 API 请求地址均不可用');

@@ -12,6 +12,7 @@ describe('TokenRouter runtime cache', () => {
   let db: DbModule['db'];
   let schema: DbModule['schema'];
   let TokenRouter: TokenRouterModule['TokenRouter'];
+  let clearProxyFailureCooldownState: TokenRouterModule['clearProxyFailureCooldownState'];
   let invalidateTokenRouterCache: TokenRouterModule['invalidateTokenRouterCache'];
   let isChannelRecentlyFailed: TokenRouterModule['isChannelRecentlyFailed'];
   let resetSiteRuntimeHealthState: TokenRouterModule['resetSiteRuntimeHealthState'];
@@ -31,6 +32,7 @@ describe('TokenRouter runtime cache', () => {
     db = dbModule.db;
     schema = dbModule.schema;
     TokenRouter = tokenRouterModule.TokenRouter;
+    clearProxyFailureCooldownState = tokenRouterModule.clearProxyFailureCooldownState;
     invalidateTokenRouterCache = tokenRouterModule.invalidateTokenRouterCache;
     isChannelRecentlyFailed = tokenRouterModule.isChannelRecentlyFailed;
     resetSiteRuntimeHealthState = tokenRouterModule.resetSiteRuntimeHealthState;
@@ -112,7 +114,7 @@ describe('TokenRouter runtime cache', () => {
     expect(refreshedSelection).toBeNull();
   });
 
-  it('uses fibonacci-style cooldown across repeated failures', async () => {
+  it('keeps failure statistics without setting ordinary channel cooldowns', async () => {
     const site = await db.insert(schema.sites).values({
       name: 'cooldown-site',
       url: 'https://cooldown-site.example.com',
@@ -158,31 +160,28 @@ describe('TokenRouter runtime cache', () => {
     const firstRecord = await db.select().from(schema.routeChannels)
       .where(eq(schema.routeChannels.id, channel.id))
       .get();
-    const firstCooldownMs = Date.parse(String(firstRecord?.cooldownUntil || '')) - firstStartedAt;
-    expect(firstCooldownMs).toBeGreaterThanOrEqual(10_000);
-    expect(firstCooldownMs).toBeLessThanOrEqual(20_000);
+    expect(firstRecord?.cooldownUntil).toBeNull();
+    expect(firstRecord?.failCount).toBe(1);
+    expect(Date.parse(String(firstRecord?.lastFailAt))).toBeGreaterThanOrEqual(firstStartedAt);
 
     const secondStartedAt = Date.now();
     await router.recordFailure(channel.id);
     const secondRecord = await db.select().from(schema.routeChannels)
       .where(eq(schema.routeChannels.id, channel.id))
       .get();
-    const secondCooldownMs = Date.parse(String(secondRecord?.cooldownUntil || '')) - secondStartedAt;
-    expect(secondCooldownMs).toBeGreaterThanOrEqual(10_000);
-    expect(secondCooldownMs).toBeLessThanOrEqual(20_000);
+    expect(secondRecord?.cooldownUntil).toBeNull();
+    expect(secondRecord?.failCount).toBe(2);
 
     const thirdStartedAt = Date.now();
     await router.recordFailure(channel.id);
     const thirdRecord = await db.select().from(schema.routeChannels)
       .where(eq(schema.routeChannels.id, channel.id))
       .get();
-    const thirdCooldownMs = Date.parse(String(thirdRecord?.cooldownUntil || '')) - thirdStartedAt;
-    expect(thirdCooldownMs).toBeGreaterThanOrEqual(25_000);
-    expect(thirdCooldownMs).toBeLessThanOrEqual(35_000);
+    expect(thirdRecord?.cooldownUntil).toBeNull();
+    expect(thirdRecord?.failCount).toBe(3);
   });
 
-  it('caps generic failure cooldowns at the configured maximum', async () => {
-    config.tokenRouterFailureCooldownMaxSec = 20;
+  it('keeps recent ordinary failures eligible for selection', async () => {
 
     const site = await db.insert(schema.sites).values({
       name: 'capped-cooldown-site',
@@ -222,29 +221,10 @@ describe('TokenRouter runtime cache', () => {
       enabled: true,
     }).returning().get();
 
-    const router = new TokenRouter();
-
-    await router.recordFailure(channel.id);
-    await router.recordFailure(channel.id);
-
-    const startedAt = Date.now();
-    await router.recordFailure(channel.id);
-
-    const record = await db.select().from(schema.routeChannels)
-      .where(eq(schema.routeChannels.id, channel.id))
-      .get();
-    const cooldownMs = Date.parse(String(record?.cooldownUntil || '')) - startedAt;
-
-    expect(cooldownMs).toBeGreaterThanOrEqual(17_000);
-    expect(cooldownMs).toBeLessThanOrEqual(23_000);
     const recentFailureCheckAt = Date.now();
     expect(isChannelRecentlyFailed({
       failCount: 3,
-      lastFailAt: new Date(recentFailureCheckAt - 19_000).toISOString(),
-    }, recentFailureCheckAt)).toBe(true);
-    expect(isChannelRecentlyFailed({
-      failCount: 3,
-      lastFailAt: new Date(recentFailureCheckAt - 21_000).toISOString(),
+      lastFailAt: new Date(recentFailureCheckAt - 1_000).toISOString(),
     }, recentFailureCheckAt)).toBe(false);
   });
 
@@ -489,7 +469,7 @@ describe('TokenRouter runtime cache', () => {
     expect(record?.failCount).toBe(0);
   });
 
-  it('keeps generic 429 backoff when the error is not limit-related', async () => {
+  it('treats generic 429 responses as short-window cooldowns', async () => {
     const site = await db.insert(schema.sites).values({
       name: 'generic-429-site',
       url: 'https://generic-429.example.com',
@@ -536,9 +516,9 @@ describe('TokenRouter runtime cache', () => {
       .get();
     const cooldownMs = Date.parse(String(record?.cooldownUntil || '')) - startedAt;
 
-    expect(cooldownMs).toBeGreaterThanOrEqual(10_000);
-    expect(cooldownMs).toBeLessThanOrEqual(20_000);
-    expect(record?.failCount).toBe(1);
+    expect(cooldownMs).toBeGreaterThanOrEqual(4 * 60 * 1000);
+    expect(cooldownMs).toBeLessThanOrEqual(6 * 60 * 1000);
+    expect(record?.failCount).toBe(0);
   });
 
   it('applies short-window cooldown to sibling channels that share the same account-level credential', async () => {
@@ -748,7 +728,7 @@ describe('TokenRouter runtime cache', () => {
     expect(fourth?.channel.id).toBe(channels[0].id);
   });
 
-  it('applies staged cooldowns for round robin after every three consecutive failures', async () => {
+  it('keeps ordinary round-robin failures eligible without staged cooldowns', async () => {
     const site = await db.insert(schema.sites).values({
       name: 'round-robin-cooldown-site',
       url: 'https://round-robin-cooldown-site.example.com',
@@ -789,56 +769,16 @@ describe('TokenRouter runtime cache', () => {
 
     const router = new TokenRouter();
 
-    for (let index = 0; index < 2; index += 1) {
+    for (let index = 0; index < 3; index += 1) {
       await router.recordFailure(channel.id);
     }
+
     let current = await db.select().from(schema.routeChannels)
       .where(eq(schema.routeChannels.id, channel.id))
       .get();
+    expect(current?.failCount).toBe(3);
     expect(current?.cooldownUntil).toBeNull();
-    expect(current?.consecutiveFailCount).toBe(2);
     expect(current?.cooldownLevel).toBe(0);
-
-    let startedAt = Date.now();
-    await router.recordFailure(channel.id);
-    current = await db.select().from(schema.routeChannels)
-      .where(eq(schema.routeChannels.id, channel.id))
-      .get();
-    let cooldownMs = Date.parse(String(current?.cooldownUntil || '')) - startedAt;
-    expect(current?.consecutiveFailCount).toBe(0);
-    expect(current?.cooldownLevel).toBe(1);
-    expect(cooldownMs).toBeGreaterThanOrEqual(9 * 60 * 1000);
-    expect(cooldownMs).toBeLessThanOrEqual(11 * 60 * 1000);
-
-    await db.update(schema.routeChannels).set({ cooldownUntil: null }).where(eq(schema.routeChannels.id, channel.id)).run();
-
-    for (let index = 0; index < 2; index += 1) {
-      await router.recordFailure(channel.id);
-    }
-    startedAt = Date.now();
-    await router.recordFailure(channel.id);
-    current = await db.select().from(schema.routeChannels)
-      .where(eq(schema.routeChannels.id, channel.id))
-      .get();
-    cooldownMs = Date.parse(String(current?.cooldownUntil || '')) - startedAt;
-    expect(current?.cooldownLevel).toBe(2);
-    expect(cooldownMs).toBeGreaterThanOrEqual(59 * 60 * 1000);
-    expect(cooldownMs).toBeLessThanOrEqual(61 * 60 * 1000);
-
-    await db.update(schema.routeChannels).set({ cooldownUntil: null }).where(eq(schema.routeChannels.id, channel.id)).run();
-
-    for (let index = 0; index < 2; index += 1) {
-      await router.recordFailure(channel.id);
-    }
-    startedAt = Date.now();
-    await router.recordFailure(channel.id);
-    current = await db.select().from(schema.routeChannels)
-      .where(eq(schema.routeChannels.id, channel.id))
-      .get();
-    cooldownMs = Date.parse(String(current?.cooldownUntil || '')) - startedAt;
-    expect(current?.cooldownLevel).toBe(3);
-    expect(cooldownMs).toBeGreaterThanOrEqual(23 * 60 * 60 * 1000);
-    expect(cooldownMs).toBeLessThanOrEqual(25 * 60 * 60 * 1000);
 
     await router.recordSuccess(channel.id, 320, 0.12);
     current = await db.select().from(schema.routeChannels)
@@ -849,7 +789,7 @@ describe('TokenRouter runtime cache', () => {
     expect(current?.cooldownUntil).toBeNull();
   });
 
-  it('caps weighted cooldowns before Date overflow for heavily failed channels', async () => {
+  it('keeps heavily failed channel statistics without weighted cooldowns', async () => {
     const site = await db.insert(schema.sites).values({
       name: 'weighted-cooldown-cap-site',
       url: 'https://weighted-cooldown-cap.example.com',
@@ -889,19 +829,97 @@ describe('TokenRouter runtime cache', () => {
       failCount: 57,
     }).returning().get();
 
-    // Weighted routes previously let Fibonacci backoff grow beyond the Date range.
     const router = new TokenRouter();
 
-    const startedAt = Date.now();
     await router.recordFailure(channel.id);
     const current = await db.select().from(schema.routeChannels)
       .where(eq(schema.routeChannels.id, channel.id))
       .get();
-    const cooldownMs = Date.parse(String(current?.cooldownUntil || '')) - startedAt;
 
     expect(current?.failCount).toBe(58);
-    expect(Number.isFinite(Date.parse(String(current?.cooldownUntil || '')))).toBe(true);
-    expect(cooldownMs).toBeGreaterThanOrEqual((30 * 24 * 60 * 60 - 5) * 1000);
-    expect(cooldownMs).toBeLessThanOrEqual((30 * 24 * 60 * 60 + 5) * 1000);
+    expect(current?.cooldownUntil).toBeNull();
+  });
+
+  it('clears persisted proxy failure cooldown state on startup', async () => {
+    const site = await db.insert(schema.sites).values({
+      name: 'clear-proxy-failure-site',
+      url: 'https://clear-proxy-failure.example.com',
+      platform: 'new-api',
+      status: 'active',
+    }).returning().get();
+    const account = await db.insert(schema.accounts).values({
+      siteId: site.id,
+      username: 'clear-proxy-failure-user',
+      accessToken: 'clear-proxy-failure-access-token',
+      status: 'active',
+    }).returning().get();
+    const route = await db.insert(schema.tokenRoutes).values({
+      modelPattern: 'gpt-4o-mini',
+      routingStrategy: 'weighted',
+      enabled: true,
+    }).returning().get();
+    const channel = await db.insert(schema.routeChannels).values({
+      routeId: route.id,
+      accountId: account.id,
+      priority: 0,
+      weight: 10,
+      enabled: true,
+      failCount: 2,
+      lastFailAt: '2026-03-31T12:00:00.000Z',
+      cooldownUntil: '2099-01-01T00:00:00.000Z',
+      cooldownLevel: 2,
+    }).returning().get();
+    const unit = await db.insert(schema.oauthRouteUnits).values({
+      siteId: site.id,
+      provider: 'codex',
+      name: 'Clear Cooldown Pool',
+      strategy: 'round_robin',
+      enabled: true,
+    }).returning().get();
+    const member = await db.insert(schema.oauthRouteUnitMembers).values({
+      unitId: unit.id,
+      accountId: account.id,
+      sortOrder: 0,
+      cooldownUntil: '2099-01-01T00:00:00.000Z',
+      cooldownLevel: 1,
+    }).returning().get();
+    await db.insert(schema.siteApiEndpoints).values({
+      siteId: site.id,
+      url: 'https://clear-proxy-failure-api.example.com',
+      enabled: true,
+      cooldownUntil: '2099-01-01T00:00:00.000Z',
+    }).run();
+    await db.insert(schema.settings).values({
+      key: 'token_router_site_runtime_health_v1',
+      value: JSON.stringify({
+        version: 1,
+        savedAtMs: Date.now(),
+        globalBySiteId: {
+          [String(site.id)]: {
+            breakerLevel: 2,
+            breakerUntilMs: Date.parse('2099-01-01T00:00:00.000Z'),
+          },
+        },
+        modelBySiteId: {},
+      }),
+    }).run();
+
+    await clearProxyFailureCooldownState();
+
+    const refreshedChannel = await db.select().from(schema.routeChannels)
+      .where(eq(schema.routeChannels.id, channel.id))
+      .get();
+    const refreshedMember = await db.select().from(schema.oauthRouteUnitMembers)
+      .where(eq(schema.oauthRouteUnitMembers.id, member.id))
+      .get();
+    const runtimeHealth = await db.select().from(schema.settings)
+      .where(eq(schema.settings.key, 'token_router_site_runtime_health_v1'))
+      .get();
+    expect(refreshedChannel?.cooldownUntil).toBeNull();
+    expect(refreshedChannel?.cooldownLevel).toBe(0);
+    expect(refreshedChannel?.failCount).toBe(2);
+    expect(refreshedMember?.cooldownUntil).toBeNull();
+    expect(refreshedMember?.cooldownLevel).toBe(0);
+    expect(runtimeHealth?.value).not.toContain('2099-01-01');
   });
 });

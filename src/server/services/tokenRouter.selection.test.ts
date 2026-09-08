@@ -138,7 +138,7 @@ describe('TokenRouter selection scoring', () => {
     }).returning().get();
   }
 
-  it('reuses a preferred channel only while it remains healthy', async () => {
+  it('keeps a preferred channel selected after an ordinary failure', async () => {
     config.routingWeights = {
       baseWeightFactor: 1,
       valueScoreFactor: 0,
@@ -187,7 +187,8 @@ describe('TokenRouter selection scoring', () => {
     }).where(eq(schema.routeChannels.id, preferredChannel.id)).run();
     invalidateTokenRouterCache();
 
-    await expect(router.selectPreferredChannel('gpt-5.2', preferredChannel.id)).resolves.toBeNull();
+    const retried = await router.selectPreferredChannel('gpt-5.2', preferredChannel.id);
+    expect(retried?.channel.id).toBe(preferredChannel.id);
   });
 
   it('round-robins inside an oauth route unit while keeping one outer channel', async () => {
@@ -274,7 +275,183 @@ describe('TokenRouter selection scoring', () => {
     expect(second?.account.id).toBe(accountB.id);
   });
 
-  it('sticks to one oauth route unit member until that member becomes unavailable', async () => {
+  it('skips an oauth route unit member whose account heartbeat is unhealthy', async () => {
+    const route = await createRoute('gpt-5.4');
+    const site = await db.insert(schema.sites).values({
+      name: 'oauth-heartbeat-site',
+      url: 'https://oauth-heartbeat-site.example.com',
+      platform: 'codex',
+      status: 'active',
+    }).returning().get();
+    const accountA = await db.insert(schema.accounts).values({
+      siteId: site.id,
+      username: 'heartbeat-a@example.com',
+      accessToken: 'oauth-heartbeat-a',
+      apiToken: null,
+      status: 'active',
+      oauthProvider: 'codex',
+      oauthAccountKey: 'heartbeat-a',
+      extraConfig: JSON.stringify({
+        credentialMode: 'session',
+        oauth: {
+          provider: 'codex',
+          accountId: 'heartbeat-a',
+          accountKey: 'heartbeat-a',
+          email: 'heartbeat-a@example.com',
+        },
+        runtimeHealth: {
+          state: 'unhealthy',
+          reason: '最近一次检查失败',
+          source: 'auth',
+          checkedAt: '2026-01-01T00:00:00.000Z',
+        },
+      }),
+    }).returning().get();
+    const accountB = await db.insert(schema.accounts).values({
+      siteId: site.id,
+      username: 'heartbeat-b@example.com',
+      accessToken: 'oauth-heartbeat-b',
+      apiToken: null,
+      status: 'active',
+      oauthProvider: 'codex',
+      oauthAccountKey: 'heartbeat-b',
+      extraConfig: JSON.stringify({
+        credentialMode: 'session',
+        oauth: {
+          provider: 'codex',
+          accountId: 'heartbeat-b',
+          accountKey: 'heartbeat-b',
+          email: 'heartbeat-b@example.com',
+        },
+      }),
+    }).returning().get();
+    const unit = await db.insert(schema.oauthRouteUnits).values({
+      siteId: site.id,
+      provider: 'codex',
+      name: 'Codex Heartbeat Pool',
+      strategy: 'round_robin',
+      enabled: true,
+    }).returning().get();
+    await db.insert(schema.oauthRouteUnitMembers).values([
+      {
+        unitId: unit.id,
+        accountId: accountA.id,
+        sortOrder: 0,
+      },
+      {
+        unitId: unit.id,
+        accountId: accountB.id,
+        sortOrder: 1,
+      },
+    ]).run();
+    const channel = await db.insert(schema.routeChannels).values({
+      routeId: route.id,
+      accountId: accountA.id,
+      oauthRouteUnitId: unit.id,
+      tokenId: null,
+      priority: 0,
+      weight: 10,
+      enabled: true,
+      manualOverride: false,
+    }).returning().get();
+
+    const router = new TokenRouter();
+    const first = await router.selectChannel('gpt-5.4');
+    const second = await router.selectChannel('gpt-5.4');
+
+    expect(first?.account.id).toBe(accountB.id);
+    expect(second?.account.id).toBe(accountB.id);
+  });
+
+  it('does not exclude an oauth route unit member with an unknown heartbeat', async () => {
+    const route = await createRoute('gpt-5.4');
+    const site = await db.insert(schema.sites).values({
+      name: 'oauth-heartbeat-unknown-site',
+      url: 'https://oauth-heartbeat-unknown-site.example.com',
+      platform: 'codex',
+      status: 'active',
+    }).returning().get();
+    const accountA = await db.insert(schema.accounts).values({
+      siteId: site.id,
+      username: 'heartbeat-unknown-a@example.com',
+      accessToken: 'oauth-heartbeat-unknown-a',
+      apiToken: null,
+      status: 'active',
+      oauthProvider: 'codex',
+      oauthAccountKey: 'heartbeat-unknown-a',
+      extraConfig: JSON.stringify({
+        credentialMode: 'session',
+        oauth: {
+          provider: 'codex',
+          accountId: 'heartbeat-unknown-a',
+          accountKey: 'heartbeat-unknown-a',
+          email: 'heartbeat-unknown-a@example.com',
+        },
+        runtimeHealth: {
+          state: 'unknown',
+          reason: '尚未检测',
+          source: 'none',
+          checkedAt: null,
+        },
+      }),
+    }).returning().get();
+    const accountB = await db.insert(schema.accounts).values({
+      siteId: site.id,
+      username: 'heartbeat-unknown-b@example.com',
+      accessToken: 'oauth-heartbeat-unknown-b',
+      apiToken: null,
+      status: 'active',
+      oauthProvider: 'codex',
+      oauthAccountKey: 'heartbeat-unknown-b',
+      extraConfig: JSON.stringify({
+        credentialMode: 'session',
+        oauth: {
+          provider: 'codex',
+          accountId: 'heartbeat-unknown-b',
+          accountKey: 'heartbeat-unknown-b',
+          email: 'heartbeat-unknown-b@example.com',
+        },
+      }),
+    }).returning().get();
+    const unit = await db.insert(schema.oauthRouteUnits).values({
+      siteId: site.id,
+      provider: 'codex',
+      name: 'Codex Heartbeat Unknown Pool',
+      strategy: 'round_robin',
+      enabled: true,
+    }).returning().get();
+    await db.insert(schema.oauthRouteUnitMembers).values([
+      {
+        unitId: unit.id,
+        accountId: accountA.id,
+        sortOrder: 0,
+      },
+      {
+        unitId: unit.id,
+        accountId: accountB.id,
+        sortOrder: 1,
+      },
+    ]).run();
+    const channel = await db.insert(schema.routeChannels).values({
+      routeId: route.id,
+      accountId: accountA.id,
+      oauthRouteUnitId: unit.id,
+      tokenId: null,
+      priority: 0,
+      weight: 10,
+      enabled: true,
+      manualOverride: false,
+    }).returning().get();
+
+    const router = new TokenRouter();
+    const first = await router.selectChannel('gpt-5.4');
+    const second = await router.selectChannel('gpt-5.4');
+
+    expect(first?.account.id).toBe(accountA.id);
+    expect(second?.account.id).toBe(accountB.id);
+  });
+
+  it('keeps one oauth route unit member selected after an ordinary failure', async () => {
     const route = await createRoute('gpt-5.4');
     const site = await db.insert(schema.sites).values({
       name: 'oauth-stick-site',
@@ -356,16 +533,16 @@ describe('TokenRouter selection scoring', () => {
     expect(second?.account.id).toBe(accountA.id);
 
     await router.recordFailure(channel.id, {
-      status: 429,
-      errorText: 'rate_limit',
+      status: 503,
+      errorText: 'upstream unavailable',
       modelName: 'gpt-5.4',
     }, accountA.id);
 
     const third = await router.selectChannel('gpt-5.4');
-    expect(third?.account.id).toBe(accountB.id);
+    expect(third?.account.id).toBe(accountA.id);
   });
 
-  it('avoids recently failed candidates by default when healthy alternatives exist', () => {
+  it('keeps recently failed candidates eligible when healthy alternatives exist', () => {
     const nowMs = Date.now();
     const filtered = filterRecentlyFailedCandidates([
       {
@@ -382,8 +559,8 @@ describe('TokenRouter selection scoring', () => {
       },
     ], nowMs);
 
-    expect(filtered).toHaveLength(1);
-    expect(filtered[0]?.channel.failCount).toBe(0);
+    expect(filtered).toHaveLength(2);
+    expect(filtered[0]?.channel.failCount).toBe(3);
   });
 
   it('normalizes probability across channels on the same site', async () => {
@@ -748,7 +925,7 @@ describe('TokenRouter selection scoring', () => {
     expect((candidateB?.probability || 0)).toBeLessThan(60);
   });
 
-  it('opens a site breaker after repeated transient failures and closes it after recovery', async () => {
+  it('keeps repeated transient failures soft-scored without opening a site breaker', async () => {
     config.routingWeights = {
       baseWeightFactor: 1,
       valueScoreFactor: 0,
@@ -798,12 +975,12 @@ describe('TokenRouter selection scoring', () => {
     invalidateTokenRouterCache();
 
     let decision = await router.explainSelection('gpt-5.3');
-    const breakerCandidateA = decision.candidates.find((candidate) => candidate.channelId === channelA.id);
-    const breakerCandidateB = decision.candidates.find((candidate) => candidate.channelId === channelB.id);
-    expect(breakerCandidateA?.reason || '').toContain('站点熔断');
-    expect((breakerCandidateA?.probability || 0)).toBe(0);
-    expect((breakerCandidateB?.probability || 0)).toBe(100);
-    expect(decision.summary.join(' ')).toContain('站点熔断避让');
+    const degradedCandidateA = decision.candidates.find((candidate) => candidate.channelId === channelA.id);
+    const degradedCandidateB = decision.candidates.find((candidate) => candidate.channelId === channelB.id);
+    expect(degradedCandidateA?.reason || '').not.toContain('站点熔断');
+    expect((degradedCandidateA?.probability || 0)).toBeGreaterThan(0);
+    expect((degradedCandidateA?.probability || 0)).toBeLessThan(30);
+    expect((degradedCandidateB?.probability || 0)).toBeGreaterThan(70);
 
     await router.recordSuccess(channelA.id, 600, 0);
     invalidateTokenRouterCache();
@@ -815,7 +992,7 @@ describe('TokenRouter selection scoring', () => {
     expect((recoveredCandidateB?.probability || 0)).toBeLessThan(70);
   });
 
-  it('clears persisted runtime breaker state when channel cooldown is manually cleared', async () => {
+  it('clears channel failure metadata and site runtime health when manually cleared', async () => {
     config.routingWeights = {
       baseWeightFactor: 1,
       valueScoreFactor: 0,
@@ -868,11 +1045,11 @@ describe('TokenRouter selection scoring', () => {
     invalidateTokenRouterCache();
 
     let decision = await router.explainSelection('gpt-5.4');
-    const breakerCandidateA = decision.candidates.find((candidate) => candidate.channelId === channelA.id);
-    const breakerCandidateB = decision.candidates.find((candidate) => candidate.channelId === channelB.id);
-    expect(breakerCandidateA?.reason || '').toContain('熔断');
-    expect((breakerCandidateA?.probability || 0)).toBe(0);
-    expect((breakerCandidateB?.probability || 0)).toBe(100);
+    const degradedCandidateA = decision.candidates.find((candidate) => candidate.channelId === channelA.id);
+    const degradedCandidateB = decision.candidates.find((candidate) => candidate.channelId === channelB.id);
+    expect(degradedCandidateA?.reason || '').not.toContain('熔断');
+    expect((degradedCandidateA?.probability || 0)).toBeGreaterThan(0);
+    expect((degradedCandidateB?.probability || 0)).toBeGreaterThan(98);
 
     await router.clearChannelFailureState([channelA.id]);
     resetSiteRuntimeHealthState();

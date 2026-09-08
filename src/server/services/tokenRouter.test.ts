@@ -15,7 +15,7 @@ describe('filterRecentlyFailedCandidates', () => {
     expect(matchesModelPattern('claude-sonnet-4-6', 're:(?=claude)')).toBe(false);
   });
 
-  it('uses a short default recent-failure window', () => {
+  it('keeps recent ordinary failures eligible', () => {
     const nowMs = Date.now();
     expect(isChannelRecentlyFailed({
       failCount: 1,
@@ -23,19 +23,19 @@ describe('filterRecentlyFailedCandidates', () => {
     }, nowMs)).toBe(false);
   });
 
-  it('expands the avoidance window with fibonacci-style backoff', () => {
+  it('does not avoid failures by fibonacci-style backoff', () => {
     const nowMs = Date.now();
     expect(isChannelRecentlyFailed({
       failCount: 4,
       lastFailAt: new Date(nowMs - 40 * 1000).toISOString(),
-    }, nowMs)).toBe(true);
+    }, nowMs)).toBe(false);
     expect(isChannelRecentlyFailed({
       failCount: 4,
       lastFailAt: new Date(nowMs - 50 * 1000).toISOString(),
     }, nowMs)).toBe(false);
   });
 
-  it('prefers healthy channels when at least one healthy channel exists', () => {
+  it('keeps all ordinary failure candidates eligible', () => {
     const nowMs = Date.now();
     const candidates: Candidate[] = [
       {
@@ -55,7 +55,7 @@ describe('filterRecentlyFailedCandidates', () => {
     ];
 
     const result = filterRecentlyFailedCandidates(candidates, nowMs, 600);
-    expect(result.map((c) => c.id)).toEqual(['healthy']);
+    expect(result.map((c) => c.id).sort()).toEqual(['failed', 'healthy']);
   });
 
   it('keeps all channels when all channels failed recently', () => {
@@ -81,7 +81,7 @@ describe('filterRecentlyFailedCandidates', () => {
     expect(result.map((c) => c.id).sort()).toEqual(['a', 'b']);
   });
 
-  it('uses the default recent-failure backoff when avoidSec is omitted', () => {
+  it('keeps all candidates eligible when avoidSec is omitted', () => {
     const nowMs = Date.now();
     const candidates: Candidate[] = [
       {
@@ -101,7 +101,7 @@ describe('filterRecentlyFailedCandidates', () => {
     ];
 
     const result = filterRecentlyFailedCandidates(candidates, nowMs);
-    expect(result.map((candidate) => candidate.id)).toEqual(['healthy']);
+    expect(result.map((candidate) => candidate.id).sort()).toEqual(['healthy', 'recent-failure']);
   });
 
   it('does not penalize stale failures outside the avoidance window', () => {

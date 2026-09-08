@@ -120,7 +120,7 @@ describe('TokenRouter oauth route units', () => {
     expect(second?.account.id).toBe(accountB.id);
   });
 
-  it('sticks to the same oauth route unit member until it becomes unavailable', async () => {
+  it('keeps a sticky oauth route unit member selected after an ordinary failure', async () => {
     const site = await db.insert(schema.sites).values({
       name: 'ChatGPT Codex OAuth',
       url: 'https://chatgpt.com/backend-api/codex',
@@ -195,7 +195,7 @@ describe('TokenRouter oauth route units', () => {
     await router.recordFailure(channel.id, { status: 503, errorText: 'unavailable' }, accountA.id);
     const third = await router.selectChannel('gpt-5.4');
     expect(third?.channel.id).toBe(channel.id);
-    expect(third?.account.id).toBe(accountB.id);
+    expect(third?.account.id).toBe(accountA.id);
   });
 
   it('keeps unrelated stable-first cache entries when pooled member state updates', async () => {
@@ -399,7 +399,7 @@ describe('TokenRouter oauth route units', () => {
     expect(selected?.tokenValue).toBe('oauth-api-token-a');
   });
 
-  it('does not immediately retry the same pooled member during failover when it just failed', async () => {
+  it('allows immediate pooled member retry after an ordinary failure', async () => {
     const site = await db.insert(schema.sites).values({
       name: 'ChatGPT Codex OAuth',
       url: 'https://chatgpt.com/backend-api/codex',
@@ -471,6 +471,6 @@ describe('TokenRouter oauth route units', () => {
     await router.recordFailure(channel.id, { status: 503, errorText: 'upstream unavailable' }, accountA.id);
     const failover = await router.selectNextChannel('gpt-5.4', [channel.id]);
 
-    expect(failover).toBeNull();
+    expect(failover?.account.id).toBe(accountA.id);
   });
 });
