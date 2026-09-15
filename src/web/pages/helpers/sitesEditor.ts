@@ -29,7 +29,9 @@ export type SiteForm = {
   apiEndpoints: SiteApiEndpointField[];
   customHeaders: SiteCustomHeaderField[];
   allowedEndpoints: SiteAllowedEndpoint[];
+  customHeadersOverrideRequestHeaders: boolean;
   globalWeight: string;
+  maxConcurrency: string;
 };
 
 export type SiteEditorState =
@@ -51,7 +53,9 @@ export type SiteSavePayload = {
   }>;
   customHeaders: string;
   allowedEndpoints: SiteAllowedEndpoint[] | null;
+  customHeadersOverrideRequestHeaders: boolean;
   globalWeight: number;
+  maxConcurrency?: number;
   postRefreshProbeEnabled?: boolean;
   postRefreshProbeModel?: string;
   postRefreshProbeScope?: 'single' | 'all';
@@ -90,7 +94,9 @@ export function emptySiteForm(): SiteForm {
     apiEndpoints: [emptySiteApiEndpoint()],
     customHeaders: [emptySiteCustomHeader()],
     allowedEndpoints: [],
+    customHeadersOverrideRequestHeaders: false,
     globalWeight: '1',
+    maxConcurrency: '0',
   };
 }
 
@@ -177,10 +183,11 @@ export function serializeSiteAllowedEndpoints(
   return ordered.length > 0 ? [...ordered] : null;
 }
 
-export function siteFormFromSite(site: Partial<Omit<SiteForm, 'apiEndpoints' | 'customHeaders' | 'allowedEndpoints' | 'globalWeight' | 'externalCheckinUrl' | 'proxyUrl' | 'useSystemProxy'>> & {
+export function siteFormFromSite(site: Partial<Omit<SiteForm, 'apiEndpoints' | 'customHeaders' | 'allowedEndpoints' | 'customHeadersOverrideRequestHeaders' | 'globalWeight' | 'externalCheckinUrl' | 'proxyUrl' | 'useSystemProxy' | 'maxConcurrency'>> & {
   externalCheckinUrl?: string | null;
   proxyUrl?: string | null;
   useSystemProxy?: boolean | null;
+  customHeadersOverrideRequestHeaders?: boolean | null;
   apiEndpoints?: Array<{
     id?: number | null;
     url?: string | null;
@@ -191,6 +198,7 @@ export function siteFormFromSite(site: Partial<Omit<SiteForm, 'apiEndpoints' | '
   customHeaders?: string | null;
   allowedEndpoints?: string | string[] | null;
   globalWeight?: number | string | null;
+  maxConcurrency?: number | string | null;
 }): SiteForm {
   const globalWeightRaw = Number(site.globalWeight);
   const globalWeight = Number.isFinite(globalWeightRaw) && globalWeightRaw > 0 ? String(globalWeightRaw) : '1';
@@ -204,7 +212,12 @@ export function siteFormFromSite(site: Partial<Omit<SiteForm, 'apiEndpoints' | '
     apiEndpoints: parseApiEndpointsForEditor(site.apiEndpoints),
     customHeaders: parseCustomHeadersForEditor(site.customHeaders),
     allowedEndpoints: parseAllowedEndpointsForEditor(site.allowedEndpoints),
+    customHeadersOverrideRequestHeaders: !!site.customHeadersOverrideRequestHeaders,
     globalWeight,
+    // 站点表中的 0 代表不限并发，表单始终以非负整数文本编辑。
+    maxConcurrency: Number.isSafeInteger(Number(site.maxConcurrency)) && Number(site.maxConcurrency) >= 0
+      ? String(Math.trunc(Number(site.maxConcurrency)))
+      : '0',
   };
 }
 

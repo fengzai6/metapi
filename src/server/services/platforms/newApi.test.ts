@@ -14,6 +14,7 @@ interface RequestSnapshot {
 
 const COOKIE_SESSION_TOKEN = 'cookie-session-token';
 const COOKIE_REQUIRES_USER_TOKEN = 'cookie-requires-user';
+const COOKIE_REQUIRES_X_USER_ID_TOKEN = 'cookie-requires-x-user-id';
 const CHECKIN_ALREADY_TOKEN = 'checkin-already-token';
 const CHECKIN_INVALID_URL_TOKEN = 'checkin-invalid-url-token';
 const CHECKIN_INVALID_URL_EXPIRED_SESSION_TOKEN = 'checkin-invalid-url-expired-session-token';
@@ -39,6 +40,7 @@ const COOKIE_GOB_USER_TOKEN = Buffer.from(
     'hex',
   ).toString('base64')}|sig`,
 ).toString('base64');
+const AUTH_TOKEN_SIGNIN_ONLY_TOKEN = `header.${Buffer.from(JSON.stringify({ id: 5566 })).toString('base64url')}.sig`;
 const ANYROUTER_CHALLENGE_HTML = readFileSync(
   new URL('./__fixtures__/anyrouter-challenge.html', import.meta.url),
   'utf8',
@@ -186,6 +188,11 @@ describe('NewApiAdapter', () => {
       }
 
       if (req.url?.startsWith('/api/token/')) {
+        if (typeof req.headers.authorization === 'string' && req.headers.authorization === `Bearer auth_token=${AUTH_TOKEN_SIGNIN_ONLY_TOKEN}`) {
+          res.writeHead(401, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ success: false, message: 'unauthorized' }));
+          return;
+        }
         if (typeof req.headers.authorization === 'string' && req.headers.authorization === `Bearer ${COOKIE_SHIELDED_TOKEN}`) {
           res.writeHead(401, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ success: false, message: 'unauthorized' }));
@@ -222,6 +229,11 @@ describe('NewApiAdapter', () => {
           res.end(JSON.stringify({ success: false, message: 'unauthorized' }));
           return;
         }
+        if (typeof req.headers.authorization === 'string' && req.headers.authorization === `Bearer ${COOKIE_REQUIRES_X_USER_ID_TOKEN}`) {
+          res.writeHead(401, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ success: false, message: 'unauthorized' }));
+          return;
+        }
 
         if (typeof req.headers.cookie === 'string' && req.headers.cookie.includes(`session=${COOKIE_SESSION_TOKEN}`)) {
           res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -243,6 +255,21 @@ describe('NewApiAdapter', () => {
           res.end(JSON.stringify({
             data: {
               items: [{ key: 'cookie-user-key' }],
+            },
+          }));
+          return;
+        }
+
+        if (typeof req.headers.cookie === 'string' && req.headers.cookie.includes(`session=${COOKIE_REQUIRES_X_USER_ID_TOKEN}`)) {
+          if (req.headers['x-user-id'] !== '448') {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: false, message: 'missing X-User-Id' }));
+            return;
+          }
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({
+            data: {
+              items: [{ key: 'cookie-x-user-id-key' }],
             },
           }));
           return;
@@ -340,6 +367,11 @@ describe('NewApiAdapter', () => {
           res.end(JSON.stringify({ success: false, message: 'invalid token' }));
           return;
         }
+        if (typeof req.headers.authorization === 'string' && req.headers.authorization === `Bearer ${COOKIE_REQUIRES_X_USER_ID_TOKEN}`) {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ success: false, message: 'invalid token' }));
+          return;
+        }
         if (typeof req.headers.authorization === 'string') {
           res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ success: false, message: 'invalid token' }));
@@ -369,6 +401,20 @@ describe('NewApiAdapter', () => {
           return;
         }
 
+        if (typeof req.headers.cookie === 'string' && req.headers.cookie.includes(`session=${COOKIE_REQUIRES_X_USER_ID_TOKEN}`)) {
+          if (req.headers['x-user-id'] !== '448') {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: false, message: 'missing X-User-Id' }));
+            return;
+          }
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({
+            success: true,
+            data: { id: 448, username: 'x-user-id-cookie-user', quota: 1500000, used_quota: 100000 },
+          }));
+          return;
+        }
+
         if (typeof req.headers.cookie === 'string' && req.headers.cookie.includes(`session=${COOKIE_GOB_USER_TOKEN}`)) {
           if (req.headers['new-api-user'] !== '144408') {
             res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -379,6 +425,20 @@ describe('NewApiAdapter', () => {
           res.end(JSON.stringify({
             success: true,
             data: { id: 144408, username: 'suit159', quota: 50000000, used_quota: 0 },
+          }));
+          return;
+        }
+
+        if (typeof req.headers.cookie === 'string' && req.headers.cookie.includes(`auth_token=${AUTH_TOKEN_SIGNIN_ONLY_TOKEN}`)) {
+          if (req.headers['new-api-user'] !== '5566') {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: false, message: 'missing New-Api-User' }));
+            return;
+          }
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({
+            success: true,
+            data: { id: 5566, username: 'auth-cookie-user', quota: 1500000, used_quota: 250000 },
           }));
           return;
         }
@@ -456,6 +516,11 @@ describe('NewApiAdapter', () => {
           res.end(JSON.stringify({ success: false, message: '无权进行此操作，未登录且未提供 access token' }));
           return;
         }
+        if (typeof req.headers.authorization === 'string' && req.headers.authorization === `Bearer ${AUTH_TOKEN_SIGNIN_ONLY_TOKEN}`) {
+          res.writeHead(401, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ success: false, message: 'unauthorized' }));
+          return;
+        }
         if (typeof req.headers.authorization === 'string' && req.headers.authorization === `Bearer ${COOKIE_SHIELDED_TOKEN}`) {
           res.writeHead(401, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ success: false, message: 'unauthorized' }));
@@ -492,6 +557,16 @@ describe('NewApiAdapter', () => {
       }
 
       if (req.url === '/api/user/sign_in') {
+        if (typeof req.headers.cookie === 'string' && req.headers.cookie.includes(`auth_token=${AUTH_TOKEN_SIGNIN_ONLY_TOKEN}`)) {
+          if (req.headers['new-api-user'] !== '5566') {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: false, message: 'missing New-Api-User' }));
+            return;
+          }
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ success: true, message: 'checked-in-via-sign-in' }));
+          return;
+        }
         if (typeof req.headers.cookie === 'string' && req.headers.cookie.includes(`session=${CHECKIN_INVALID_URL_EXPIRED_SESSION_TOKEN}`)) {
           res.writeHead(401, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({}));
@@ -625,6 +700,21 @@ describe('NewApiAdapter', () => {
     ).toBe(true);
   });
 
+  it('sends X-User-Id for cookie sessions when the site requires that New API variant', async () => {
+    const adapter = new NewApiAdapter();
+    const result = await adapter.verifyToken(baseUrl, COOKIE_REQUIRES_X_USER_ID_TOKEN, 448);
+
+    expect(result.tokenType).toBe('session');
+    expect(result.userInfo?.username).toBe('x-user-id-cookie-user');
+    expect(result.apiToken).toBe('cookie-x-user-id-key');
+    expect(
+      requests.some((r) => r.url === '/api/user/self' && r.headers['x-user-id'] === '448'),
+    ).toBe(true);
+    expect(
+      requests.some((r) => r.url?.startsWith('/api/token/') && r.headers['x-user-id'] === '448'),
+    ).toBe(true);
+  });
+
   it('solves anyrouter acw challenge and probes user id from session payload', async () => {
     const adapter = new NewApiAdapter();
     const result = await adapter.verifyToken(baseUrl, COOKIE_SHIELDED_TOKEN);
@@ -681,6 +771,35 @@ describe('NewApiAdapter', () => {
     expect(checkin.success).toBe(true);
     expect(
       requests.some((r) => r.url === '/api/user/checkin' && r.headers['new-api-user'] === '131936'),
+    ).toBe(true);
+  });
+
+  it('supports auth_token-style session cookies when sign_in requires a user header', async () => {
+    const adapter = new NewApiAdapter();
+    const checkin = await adapter.checkin(baseUrl, `auth_token=${AUTH_TOKEN_SIGNIN_ONLY_TOKEN}`);
+
+    expect(checkin).toEqual({
+      success: true,
+      message: 'checked-in-via-sign-in',
+      reward: undefined,
+    });
+    expect(
+      requests.some(
+        (r) =>
+          r.url === '/api/user/self'
+          && typeof r.headers.cookie === 'string'
+          && r.headers.cookie.includes(`auth_token=${AUTH_TOKEN_SIGNIN_ONLY_TOKEN}`)
+          && r.headers['new-api-user'] === '5566',
+      ),
+    ).toBe(true);
+    expect(
+      requests.some(
+        (r) =>
+          r.url === '/api/user/sign_in'
+          && typeof r.headers.cookie === 'string'
+          && r.headers.cookie.includes(`auth_token=${AUTH_TOKEN_SIGNIN_ONLY_TOKEN}`)
+          && r.headers['new-api-user'] === '5566',
+      ),
     ).toBe(true);
   });
 

@@ -49,6 +49,10 @@ function normalizeUseSystemProxyFlag(input: unknown): boolean | null {
   return normalizePinnedFlag(input);
 }
 
+function normalizeCustomHeadersOverrideRequestHeadersFlag(input: unknown): boolean | null {
+  return normalizePinnedFlag(input);
+}
+
 function normalizeSortOrder(input: unknown): number | null {
   if (input === undefined || input === null || input === '') return null;
   const parsed = Number.parseInt(String(input), 10);
@@ -61,6 +65,13 @@ function normalizeGlobalWeight(input: unknown): number | null {
   const parsed = Number(input);
   if (!Number.isFinite(parsed) || parsed <= 0) return null;
   return Math.max(0.01, Math.min(100, Number(parsed.toFixed(3))));
+}
+
+function normalizeMaxConcurrency(input: unknown): number | null {
+  if (input === undefined || input === null || input === '') return null;
+  const parsed = Number(input);
+  if (!Number.isSafeInteger(parsed) || parsed < 0 || parsed > 100_000) return null;
+  return parsed;
 }
 
 function normalizeOptionalExternalCheckinUrl(input: unknown): {
@@ -114,6 +125,9 @@ type SiteApiEndpointInputRow = {
   enabled: boolean;
   sortOrder: number;
 };
+type SiteSelectRow = typeof schema.sites.$inferSelect;
+type SiteIdentityRow = Pick<SiteSelectRow, 'id' | 'url' | 'platform'>;
+type SiteModelNameRow = { modelName: string };
 
 function normalizeSiteApiEndpointBoolean(input: unknown): boolean | null {
   return normalizePinnedFlag(input);
@@ -474,11 +488,13 @@ export async function sitesRoutes(app: FastifyInstance) {
       useSystemProxy,
       customHeaders,
       allowedEndpoints,
+      customHeadersOverrideRequestHeaders,
       externalCheckinUrl,
       status,
       isPinned,
       sortOrder,
       globalWeight,
+      maxConcurrency,
       apiEndpoints,
     } = createBody;
     const normalizedStatus = normalizeSiteStatus(status);
@@ -509,6 +525,10 @@ export async function sitesRoutes(app: FastifyInstance) {
     if (globalWeight !== undefined && normalizedGlobalWeight === null) {
       return reply.code(400).send({ error: 'Invalid globalWeight value. Expected a positive number.' });
     }
+    const normalizedMaxConcurrency = normalizeMaxConcurrency(maxConcurrency);
+    if (maxConcurrency !== undefined && normalizedMaxConcurrency === null) {
+      return reply.code(400).send({ error: 'Invalid maxConcurrency value. Expected an integer from 0 to 100000.' });
+    }
     const normalizedCustomHeaders = parseSiteCustomHeadersInput(customHeaders);
     if (!normalizedCustomHeaders.valid) {
       return reply.code(400).send({ error: normalizedCustomHeaders.error || 'Invalid customHeaders.' });
@@ -517,6 +537,16 @@ export async function sitesRoutes(app: FastifyInstance) {
     if (!normalizedAllowedEndpoints.valid) {
       return reply.code(400).send({
         error: normalizedAllowedEndpoints.error || 'Invalid allowedEndpoints. Expected an array of chat, messages, responses.',
+      });
+    }
+    const normalizedCustomHeadersOverrideRequestHeaders =
+      normalizeCustomHeadersOverrideRequestHeadersFlag(customHeadersOverrideRequestHeaders);
+    if (
+      customHeadersOverrideRequestHeaders !== undefined
+      && normalizedCustomHeadersOverrideRequestHeaders === null
+    ) {
+      return reply.code(400).send({
+        error: 'Invalid customHeadersOverrideRequestHeaders value. Expected boolean.',
       });
     }
     const explicitInitializationPreset = initializationPresetId == null || initializationPresetId === ''
@@ -530,7 +560,7 @@ export async function sitesRoutes(app: FastifyInstance) {
       return reply.code(400).send({ error: normalizedApiEndpoints.error || 'Invalid apiEndpoints.' });
     }
 
-    const existingSites = await db.select().from(schema.sites).all();
+    const existingSites = await db.select().from(schema.sites).all() as SiteSelectRow[];
     const maxSortOrder = existingSites.reduce((max, site) => Math.max(max, site.sortOrder || 0), -1);
     const analyzedPrimarySiteUrl = analyzePrimarySiteUrl(url);
     const canonicalUrl = analyzedPrimarySiteUrl.persistedUrl;
@@ -560,7 +590,7 @@ export async function sitesRoutes(app: FastifyInstance) {
 
     let inserted;
     try {
-      inserted = await db.transaction(async (tx) => {
+      inserted = await db.transaction(async (tx: typeof db) => {
         const siteInsert = await tx.insert(schema.sites).values({
           name,
           url: canonicalUrl,
@@ -569,11 +599,13 @@ export async function sitesRoutes(app: FastifyInstance) {
           useSystemProxy: normalizedUseSystemProxy ?? false,
           customHeaders: normalizedCustomHeaders.customHeaders,
           allowedEndpoints: normalizedAllowedEndpoints.allowedEndpoints,
+          customHeadersOverrideRequestHeaders: normalizedCustomHeadersOverrideRequestHeaders ?? false,
           externalCheckinUrl: normalizedExternalCheckinUrl.url,
           status: normalizedStatus ?? 'active',
           isPinned: normalizedPinned ?? false,
           sortOrder: normalizedSortOrder ?? (maxSortOrder + 1),
           globalWeight: normalizedGlobalWeight ?? 1,
+          maxConcurrency: normalizedMaxConcurrency ?? 0,
         }).run();
         const siteId = getInsertedRowId(siteInsert);
         if (siteId && normalizedApiEndpoints.present && normalizedApiEndpoints.apiEndpoints.length > 0) {
@@ -656,6 +688,10 @@ export async function sitesRoutes(app: FastifyInstance) {
     if (body.globalWeight !== undefined && normalizedGlobalWeight === null) {
       return reply.code(400).send({ error: 'Invalid globalWeight value. Expected a positive number.' });
     }
+    const normalizedMaxConcurrency = normalizeMaxConcurrency(body.maxConcurrency);
+    if (body.maxConcurrency !== undefined && normalizedMaxConcurrency === null) {
+      return reply.code(400).send({ error: 'Invalid maxConcurrency value. Expected an integer from 0 to 100000.' });
+    }
     const normalizedCustomHeaders = parseSiteCustomHeadersInput(body.customHeaders);
     if (!normalizedCustomHeaders.valid) {
       return reply.code(400).send({ error: normalizedCustomHeaders.error || 'Invalid customHeaders.' });
@@ -664,6 +700,16 @@ export async function sitesRoutes(app: FastifyInstance) {
     if (!normalizedAllowedEndpoints.valid) {
       return reply.code(400).send({
         error: normalizedAllowedEndpoints.error || 'Invalid allowedEndpoints. Expected an array of chat, messages, responses.',
+      });
+    }
+    const normalizedCustomHeadersOverrideRequestHeaders =
+      normalizeCustomHeadersOverrideRequestHeadersFlag(body.customHeadersOverrideRequestHeaders);
+    if (
+      body.customHeadersOverrideRequestHeaders !== undefined
+      && normalizedCustomHeadersOverrideRequestHeaders === null
+    ) {
+      return reply.code(400).send({
+        error: 'Invalid customHeadersOverrideRequestHeaders value. Expected boolean.',
       });
     }
     const normalizedApiEndpoints = normalizeSiteApiEndpointsInput(body.apiEndpoints);
@@ -685,7 +731,7 @@ export async function sitesRoutes(app: FastifyInstance) {
         id: schema.sites.id,
         url: schema.sites.url,
         platform: schema.sites.platform,
-      }).from(schema.sites).all();
+      }).from(schema.sites).all() as SiteIdentityRow[];
       const conflictingSite = findExistingSiteBinding(siteRows, nextPlatform, nextUrl, id);
       if (conflictingSite) {
         return sendSiteBindingConflict(reply, nextPlatform, nextUrl);
@@ -699,11 +745,15 @@ export async function sitesRoutes(app: FastifyInstance) {
     if (body.useSystemProxy !== undefined) updates.useSystemProxy = normalizedUseSystemProxy;
     if (normalizedCustomHeaders.present) updates.customHeaders = normalizedCustomHeaders.customHeaders;
     if (normalizedAllowedEndpoints.present) updates.allowedEndpoints = normalizedAllowedEndpoints.allowedEndpoints;
-    if (normalizedExternalCheckinUrl.present) updates.externalCheckinUrl = normalizedExternalCheckinUrl.url
+    if (body.customHeadersOverrideRequestHeaders !== undefined) {
+      updates.customHeadersOverrideRequestHeaders = normalizedCustomHeadersOverrideRequestHeaders;
+    }
+    if (normalizedExternalCheckinUrl.present) updates.externalCheckinUrl = normalizedExternalCheckinUrl.url;
     if (body.status !== undefined) updates.status = normalizedStatus;
     if (body.isPinned !== undefined) updates.isPinned = normalizedPinned;
     if (body.sortOrder !== undefined) updates.sortOrder = normalizedSortOrder;
     if (body.globalWeight !== undefined) updates.globalWeight = normalizedGlobalWeight;
+    if (body.maxConcurrency !== undefined) updates.maxConcurrency = normalizedMaxConcurrency;
     const anyBody = body as Record<string, unknown>;
     if (anyBody.postRefreshProbeEnabled !== undefined) updates.postRefreshProbeEnabled = anyBody.postRefreshProbeEnabled === true || anyBody.postRefreshProbeEnabled === 1;
     if (anyBody.postRefreshProbeModel !== undefined) updates.postRefreshProbeModel = String(anyBody.postRefreshProbeModel || '').trim();
@@ -714,7 +764,7 @@ export async function sitesRoutes(app: FastifyInstance) {
     }
     updates.updatedAt = new Date().toISOString();
     try {
-      await db.transaction(async (tx) => {
+      await db.transaction(async (tx: typeof db) => {
         await tx.update(schema.sites).set(updates).where(eq(schema.sites.id, id)).run();
         if (normalizedApiEndpoints.present) {
           await tx.delete(schema.siteApiEndpoints)
@@ -854,7 +904,7 @@ export async function sitesRoutes(app: FastifyInstance) {
     const rows = await db.select({ modelName: schema.siteDisabledModels.modelName })
       .from(schema.siteDisabledModels)
       .where(eq(schema.siteDisabledModels.siteId, id))
-      .all();
+      .all() as SiteModelNameRow[];
     return { siteId: id, models: rows.map((r) => r.modelName) };
   });
 
@@ -918,7 +968,7 @@ export async function sitesRoutes(app: FastifyInstance) {
           eq(schema.modelAvailability.available, true),
         ),
       )
-      .all();
+      .all() as SiteModelNameRow[];
 
     // Get models from token_model_availability (token-level)
     const tokenModels = await db.select({ modelName: schema.tokenModelAvailability.modelName })
@@ -931,7 +981,7 @@ export async function sitesRoutes(app: FastifyInstance) {
           eq(schema.tokenModelAvailability.available, true),
         ),
       )
-      .all();
+      .all() as SiteModelNameRow[];
 
     const models = Array.from(new Set([
       ...accountModels.map((r) => r.modelName.trim()),
