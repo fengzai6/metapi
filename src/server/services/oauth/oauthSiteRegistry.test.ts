@@ -30,22 +30,37 @@ describe('oauth site registry', () => {
     }
   });
 
-  it('creates missing oauth provider sites without duplicating existing rows', async () => {
+  it('creates a missing oauth provider site on demand', async () => {
+    const { ensureOauthProviderSite } = await import('./oauthSiteRegistry.js');
+    const { getOAuthProviderDefinition } = await import('./providers.js');
+    const definition = getOAuthProviderDefinition('codex');
+    if (!definition) throw new Error('codex provider definition missing');
+
+    await ensureOauthProviderSite(definition);
+
+    const rows = await db.select().from(schema.sites).all();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.platform).toBe('codex');
+  });
+
+  it('keeps an existing oauth provider site without duplicating it', async () => {
     await db.insert(schema.sites).values({
-      name: 'Anthropic Claude OAuth',
-      url: 'https://api.anthropic.com',
-      platform: 'claude',
+      name: 'ChatGPT Codex OAuth',
+      url: 'https://chatgpt.com/backend-api/codex',
+      platform: 'codex',
       status: 'active',
       useSystemProxy: true,
     }).run();
 
-    const { ensureOauthProviderSitesExist } = await import('./oauthSiteRegistry.js');
-    await ensureOauthProviderSitesExist();
+    const { ensureOauthProviderSite } = await import('./oauthSiteRegistry.js');
+    const { getOAuthProviderDefinition } = await import('./providers.js');
+    const definition = getOAuthProviderDefinition('codex');
+    if (!definition) throw new Error('codex provider definition missing');
+
+    await ensureOauthProviderSite(definition);
 
     const rows = await db.select().from(schema.sites).all();
-    expect(rows.filter((row) => row.platform === 'codex')).toHaveLength(1);
-    expect(rows.filter((row) => row.platform === 'gemini-cli')).toHaveLength(1);
-    expect(rows.filter((row) => row.platform === 'antigravity')).toHaveLength(1);
-    expect(rows.filter((row) => row.platform === 'claude')).toHaveLength(1);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.useSystemProxy).toBe(true);
   });
 });
