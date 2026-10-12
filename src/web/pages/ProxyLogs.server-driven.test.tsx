@@ -283,6 +283,9 @@ describe('ProxyLogs server-driven page', () => {
       expect(text).toContain('下游 Key: 移动端灰度');
       expect(text).toContain('流式');
       expect(text).toContain('首字');
+      expect(text).toContain('速率');
+      expect(text).toContain('5.0 tok/s');
+      expect(text).not.toContain('--');
     } finally {
       await act(async () => {
         root?.unmount();

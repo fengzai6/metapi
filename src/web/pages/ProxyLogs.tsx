@@ -347,6 +347,37 @@ function formatProxyLogTokenValue(value: number | null | undefined): string {
   return typeof value === "number" ? value.toLocaleString() : "--";
 }
 
+function resolveProxyLogTokensPerSecond(log: ProxyLogRenderItem): number | null {
+  if (log.isStream !== true) return null;
+  const firstByteLatencyMs = log.firstByteLatencyMs;
+  const latencyMs = log.latencyMs;
+  const completionTokens = log.completionTokens;
+  if (
+    typeof firstByteLatencyMs !== "number" ||
+    !Number.isFinite(firstByteLatencyMs) ||
+    firstByteLatencyMs < 0 ||
+    typeof latencyMs !== "number" ||
+    !Number.isFinite(latencyMs)
+  ) {
+    return null;
+  }
+  if (
+    typeof completionTokens !== "number" ||
+    !Number.isFinite(completionTokens) ||
+    completionTokens <= 0
+  ) {
+    return null;
+  }
+  // 生成时长不足 1s 时按 1s 计，避免用极短时长放大出数千 tok/s。
+  const generationSeconds = Math.max((latencyMs - firstByteLatencyMs) / 1000, 1);
+  return completionTokens / generationSeconds;
+}
+
+function formatProxyLogTokensPerSecond(value: number | null): string {
+  if (value === null) return "--";
+  return `${value.toFixed(1)} tok/s`;
+}
+
 function resolveProxyLogInputTokens(log: ProxyLogRenderItem) {
   const usage = log.billingDetails?.usage;
   if (usage) {
@@ -2814,6 +2845,14 @@ export default function ProxyLogs() {
                       </div>
                     </div>
                     <div className="mobile-summary-metric">
+                      <div className="mobile-summary-metric-label">速率</div>
+                      <div className="mobile-summary-metric-value">
+                        {formatProxyLogTokensPerSecond(
+                          resolveProxyLogTokensPerSecond(detailLog),
+                        )}
+                      </div>
+                    </div>
+                    <div className="mobile-summary-metric">
                       <div className="mobile-summary-metric-label">花费</div>
                       <div className="mobile-summary-metric-value">
                         {typeof log.estimatedCost === "number"
@@ -2926,6 +2965,7 @@ export default function ProxyLogs() {
                 <th style={{ textAlign: "center" }}>用时</th>
                 <th style={{ textAlign: "right" }}>输入</th>
                 <th style={{ textAlign: "right" }}>输出</th>
+                <th style={{ textAlign: "right" }}>速率</th>
                 <th style={{ textAlign: "right" }}>花费</th>
                 <th style={{ textAlign: "center" }}>重试</th>
               </tr>
@@ -3138,6 +3178,18 @@ export default function ProxyLogs() {
                         }}
                       >
                         {formatProxyLogTokenValue(log.completionTokens)}
+                      </td>
+                      <td
+                        style={{
+                          textAlign: "right",
+                          fontSize: 12,
+                          fontVariantNumeric: "tabular-nums",
+                          color: "var(--color-text-secondary)",
+                        }}
+                      >
+                        {formatProxyLogTokensPerSecond(
+                          resolveProxyLogTokensPerSecond(log),
+                        )}
                       </td>
                       <td
                         style={{
