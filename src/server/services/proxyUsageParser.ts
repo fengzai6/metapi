@@ -252,17 +252,22 @@ function detectPromptTokensIncludeCache(record: Record<string, unknown>): boolea
     const cacheReadTokens = getCacheReadTokens(record);
     const cacheCreationTokens = getCacheCreationTokens(record);
     const cacheTokens = cacheReadTokens + cacheCreationTokens;
+    if (cacheTokens <= 0) return null;
 
-    // Some upstreams reuse Anthropic cache field names, but prompt/total already include cache.
-    // Only treat input as cache-inclusive when there is an explicit, consistent total:
-    // a missing total_tokens field is ambiguous and is treated as cache-exclusive
-    // (prompt carries only the non-cached tokens).
+    // Anthropic field names normally make input cache-exclusive. Some compatible
+    // upstreams report cache-inclusive input, so use the input/cache relationship
+    // when total is absent and the explicit total when present.
     if (
-      cacheTokens > 0
-      && promptTokens > 0
-      && promptTokens >= cacheReadTokens
-      && totalTokens > 0
-      && totalTokens <= promptTokens + completionTokens
+      promptTokens > 0
+      && promptTokens >= cacheTokens
+      && (
+        (totalTokens > 0 && totalTokens <= promptTokens + completionTokens)
+        || (
+          totalTokens <= 0
+          && cacheCreationTokens <= 0
+          && promptTokens > cacheReadTokens
+        )
+      )
     ) {
       return true;
     }

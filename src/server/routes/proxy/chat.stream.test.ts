@@ -240,6 +240,50 @@ describe('chat proxy stream behavior', () => {
     expect(body.indexOf('"choices":[]')).toBeLessThan(body.indexOf('data: [DONE]'));
   });
 
+  it('keeps anthropic cache usage as a subset when streaming to OpenAI chat', async () => {
+    const encoder = new TextEncoder();
+    const upstreamBody = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode('event: message_start\ndata: {"type":"message_start","message":{"id":"msg_cache","model":"upstream-gpt","usage":{"input_tokens":175358,"output_tokens":0,"cache_read_input_tokens":153216}}}\n\n'));
+        controller.enqueue(encoder.encode('event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"ok"}}\n\n'));
+        controller.enqueue(encoder.encode('event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"input_tokens":175358,"output_tokens":56,"cache_read_input_tokens":153216}}\n\n'));
+        controller.enqueue(encoder.encode('event: message_stop\ndata: {"type":"message_stop"}\n\n'));
+        controller.close();
+      },
+    });
+
+    fetchMock.mockResolvedValue(new Response(upstreamBody, {
+      status: 200,
+      headers: { 'content-type': 'text/event-stream; charset=utf-8' },
+    }));
+
+    const response = await app.inject({
+      method: 'POST',
+      url: '/v1/chat/completions',
+      payload: {
+        model: 'gpt-6.1-sol',
+        stream: true,
+        messages: [{ role: 'user', content: 'hi' }],
+      },
+    });
+
+    expect(response.statusCode, response.body).toBe(200);
+    const finalUsageChunk = response.body
+      .split('\n\n')
+      .map((block) => block.split('\n').find((line) => line.startsWith('data: '))?.slice(6))
+      .filter((data): data is string => !!data && data !== '[DONE]')
+      .map((data) => JSON.parse(data) as Record<string, unknown>)
+      .find((chunk) => Array.isArray(chunk.choices) && chunk.choices.length === 0);
+    expect(finalUsageChunk?.usage).toEqual({
+      prompt_tokens: 175358,
+      completion_tokens: 56,
+      total_tokens: 175414,
+      prompt_tokens_details: {
+        cached_tokens: 153216,
+      },
+    });
+  });
+
   it('decodes zstd-compressed non-stream chat responses before serializing downstream JSON', async () => {
     const payload = JSON.stringify({
       id: 'chatcmpl-zstd',

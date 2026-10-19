@@ -151,6 +151,37 @@ describe('modelPricingService', () => {
     });
   });
 
+  it('bills fresh input when anthropic prompt already includes cache', () => {
+    const model: PricingModel = {
+      modelName: 'gpt-4o',
+      quotaType: 0,
+      modelRatio: 2.5,
+      completionRatio: 5,
+      cacheRatio: 0.1,
+      cacheCreationRatio: 1.25,
+      modelPrice: null,
+      enableGroups: ['default'],
+    };
+
+    expect(calculateModelUsageBreakdown(
+      model,
+      {
+        promptTokens: 175358,
+        completionTokens: 56,
+        totalTokens: 175414,
+        cacheReadTokens: 153216,
+        cacheCreationTokens: 0,
+        promptTokensIncludeCache: true,
+      },
+      { default: 1 },
+    )?.usage).toMatchObject({
+      promptTokens: 175358,
+      billablePromptTokens: 22142,
+      cacheReadTokens: 153216,
+      promptTokensIncludeCache: true,
+    });
+  });
+
   it('keeps prompt tokens intact when upstream reports cache tokens separately', () => {
     const model: PricingModel = {
       modelName: 'claude-sonnet',

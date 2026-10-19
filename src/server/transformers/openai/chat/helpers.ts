@@ -8,6 +8,7 @@ import type {
   OpenAiChatUsageDetails,
 } from './model.js';
 import { fromTransformerMetadataRecord } from '../../shared/normalized.js';
+import { isCacheUsageIncludedInInput } from '../../shared/cacheUsage.js';
 import { extractInlineThinkTags } from '../../shared/thinkTagParser.js';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -513,10 +514,14 @@ export function extractUsagePayload(payload: Record<string, unknown>): Record<st
   // trigger context auto-compaction correctly.
   let promptTokens = rawPromptTokens;
   if (!promptIncludesCache && (cacheReadTokens > 0 || cacheCreationTokens > 0)) {
-    const totalProvesInclusive = totalTokensValue !== undefined
-      && totalTokensRaw > 0
-      && rawPromptTokens >= cacheReadTokens
-      && totalTokensRaw <= rawPromptTokens + rawCompletionTokens;
+    const totalProvesInclusive = isCacheUsageIncludedInInput({
+      promptTokens: rawPromptTokens,
+      completionTokens: rawCompletionTokens,
+      totalTokens: totalTokensRaw,
+      cacheReadTokens,
+      cacheCreationTokens,
+      cacheInclusiveWithoutTotal: rawPromptTokens > cacheReadTokens,
+    });
     if (!totalProvesInclusive) {
       promptTokens = rawPromptTokens + cacheReadTokens + cacheCreationTokens;
     }
@@ -524,8 +529,8 @@ export function extractUsagePayload(payload: Record<string, unknown>): Record<st
 
   if (rawPromptTokenValue !== undefined) mappedUsage.prompt_tokens = promptTokens;
   if (rawCompletionTokenValue !== undefined) mappedUsage.completion_tokens = rawCompletionTokens;
-  if (promptTokens !== rawPromptTokens && totalTokensValue !== undefined) {
-    // Keep total_tokens consistent with the cache-inclusive prompt_tokens we just wrote.
+  if (promptTokens !== rawPromptTokens || totalTokensValue === undefined) {
+    // Keep total_tokens consistent with the normalized prompt_tokens.
     mappedUsage.total_tokens = promptTokens + rawCompletionTokens;
   }
   delete mappedUsage.input_tokens;

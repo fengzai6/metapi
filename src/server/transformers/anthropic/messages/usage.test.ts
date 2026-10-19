@@ -72,6 +72,21 @@ describe('extractAnthropicUsage', () => {
       promptTokensIncludeCache: true,
     });
   });
+
+  it('keeps native anthropic cache usage exclusive when input is smaller than cache', () => {
+    expect(extractAnthropicUsage({
+      usage: {
+        input_tokens: 1516,
+        output_tokens: 56,
+        cache_read_input_tokens: 153216,
+      },
+    })).toMatchObject({
+      promptTokens: 154732,
+      cacheReadInputTokens: 153216,
+      promptTokensIncludingCache: 154732,
+      promptTokensIncludeCache: false,
+    });
+  });
 });
 
 describe('anthropicMessagesUsage.toPayload', () => {

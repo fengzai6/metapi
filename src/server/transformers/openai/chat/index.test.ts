@@ -606,6 +606,34 @@ describe('openAiChatTransformer.stream', () => {
     });
   });
 
+  it('does not fold cache again when anthropic-style input already includes it', () => {
+    const context = openAiChatTransformer.createStreamContext('gpt-5');
+    const event = openAiChatTransformer.transformStreamEvent({
+      type: 'message_delta',
+      delta: { stop_reason: 'end_turn' },
+      usage: {
+        input_tokens: 175358,
+        output_tokens: 56,
+        cache_read_input_tokens: 153216,
+      },
+    }, context, 'gpt-5');
+
+    const payloads = parseSsePayloads(
+      openAiChatTransformer.serializeStreamEvent(event, context, createClaudeDownstreamContext()),
+    );
+
+    expect(payloads[0]).toMatchObject({
+      usage: {
+        prompt_tokens: 175358,
+        completion_tokens: 56,
+        total_tokens: 175414,
+        prompt_tokens_details: {
+          cached_tokens: 153216,
+        },
+      },
+    });
+  });
+
   it('forwards usage-only stream chunks with empty choices instead of dropping them', () => {
     const context = openAiChatTransformer.createStreamContext('gpt-5');
     const event = openAiChatTransformer.transformStreamEvent({

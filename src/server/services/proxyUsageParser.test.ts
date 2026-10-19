@@ -158,6 +158,42 @@ describe('proxyUsageParser', () => {
     });
   });
 
+  it('adds anthropic cache tokens to fresh input when total is absent', () => {
+    const usage = parseProxyUsage({
+      usage: {
+        input_tokens: 175358,
+        output_tokens: 56,
+        cache_read_input_tokens: 153216,
+      },
+    });
+
+    expect(usage).toEqual({
+      promptTokens: 175358,
+      completionTokens: 56,
+      totalTokens: 175414,
+      cacheReadTokens: 153216,
+      cacheCreationTokens: 0,
+      promptTokensIncludeCache: true,
+      promptTokensIncludingCache: 175358,
+    });
+  });
+
+  it('keeps native anthropic cache usage exclusive when input is smaller than cache', () => {
+    const usage = parseProxyUsage({
+      usage: {
+        input_tokens: 1516,
+        output_tokens: 56,
+        cache_read_input_tokens: 153216,
+      },
+    });
+
+    expect(usage).toMatchObject({
+      promptTokens: 1516,
+      promptTokensIncludeCache: false,
+      promptTokensIncludingCache: 154732,
+    });
+  });
+
   it('merges usage snapshots by keeping richer values', () => {
     const merged = mergeProxyUsage(
       {

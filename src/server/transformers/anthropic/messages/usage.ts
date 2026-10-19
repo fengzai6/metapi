@@ -1,4 +1,5 @@
 import { createEmptyNormalizedUsage, mergeNormalizedUsage, type NormalizedUsage } from '../../shared/normalized.js';
+import { isCacheUsageIncludedInInput } from '../../shared/cacheUsage.js';
 
 type AnthropicRecord = Record<string, unknown>;
 
@@ -148,22 +149,27 @@ function readPromptTokensIncludeCache(record: AnthropicRecord, cacheRead: {
     const inputTokens = readInputTokens(record);
     const completionTokens = readCompletionTokens(record);
     const totalTokens = readTotalTokens(record);
+    const breakdown = readEphemeralBreakdown(record);
     const cacheCreationInputTokens = Math.max(
       toPositiveInt(record.cache_creation_input_tokens),
       toPositiveInt(record.cacheCreationInputTokens),
       toPositiveInt(record.cacheCreationTokens),
+      breakdown.ephemeral5mInputTokens + breakdown.ephemeral1hInputTokens,
     );
     const cacheTokens = cacheRead.cacheReadInputTokens + cacheCreationInputTokens;
-
-    // Some upstreams reuse Anthropic field names but prompt/total already include cache.
-    // Only treat input as cache-inclusive when there is an explicit, consistent total:
-    // a missing total_tokens field is ambiguous and is treated as cache-exclusive.
+    const hasConsistentTotal = totalTokens > 0
+      && totalTokens <= inputTokens + completionTokens;
     if (
       cacheTokens > 0
-      && inputTokens > 0
-      && inputTokens >= cacheRead.cacheReadInputTokens
-      && totalTokens > 0
-      && totalTokens <= inputTokens + completionTokens
+      && inputTokens >= cacheTokens
+      && (
+        hasConsistentTotal
+        || (
+          totalTokens <= 0
+          && cacheCreationInputTokens <= 0
+          && inputTokens > cacheRead.cacheReadInputTokens
+        )
+      )
     ) {
       return true;
     }
