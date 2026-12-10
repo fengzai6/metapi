@@ -1,7 +1,5 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { migrateTestDb } from '../test-fixtures/tempDb.js';
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { asc, eq } from 'drizzle-orm';
 import { resetProxyChannelCoordinatorState } from './proxyChannelCoordinator.js';
 
@@ -15,22 +13,17 @@ describe('siteApiEndpointService', () => {
   let recordSiteApiEndpointFailure: SiteApiEndpointServiceModule['recordSiteApiEndpointFailure'];
   let clearAllSiteApiEndpointCooldowns: SiteApiEndpointServiceModule['clearAllSiteApiEndpointCooldowns'];
   let recordSiteApiEndpointSuccess: SiteApiEndpointServiceModule['recordSiteApiEndpointSuccess'];
-  let dataDir = '';
+  let normalizeSiteApiEndpointBaseUrl: SiteApiEndpointServiceModule['normalizeSiteApiEndpointBaseUrl'];
 
   beforeAll(async () => {
-    dataDir = mkdtempSync(join(tmpdir(), 'metapi-site-api-endpoint-service-'));
-    process.env.DATA_DIR = dataDir;
-
-    await import('../db/migrate.js');
-    const dbModule = await import('../db/index.js');
+    ({ db, schema } = await migrateTestDb());
     const serviceModule = await import('./siteApiEndpointService.js');
 
-    db = dbModule.db;
-    schema = dbModule.schema;
     selectSiteApiEndpointTarget = serviceModule.selectSiteApiEndpointTarget;
     recordSiteApiEndpointFailure = serviceModule.recordSiteApiEndpointFailure;
     clearAllSiteApiEndpointCooldowns = serviceModule.clearAllSiteApiEndpointCooldowns;
     recordSiteApiEndpointSuccess = serviceModule.recordSiteApiEndpointSuccess;
+    normalizeSiteApiEndpointBaseUrl = serviceModule.normalizeSiteApiEndpointBaseUrl;
   });
 
   beforeEach(async () => {
@@ -39,8 +32,14 @@ describe('siteApiEndpointService', () => {
     await db.delete(schema.sites).run();
   });
 
-  afterAll(() => {
-    delete process.env.DATA_DIR;
+  it('normalizes valid and invalid endpoint URLs with long slash runs in linear time', () => {
+    const middle = '/'.repeat(100_000);
+    const valid = `https://example.com/${middle}v1`;
+    const invalid = `invalid host ${middle}v1`;
+    expect(normalizeSiteApiEndpointBaseUrl(` ${valid}///?key=value#fragment `)).toBe(valid);
+    expect(normalizeSiteApiEndpointBaseUrl(` ${invalid}/// `)).toBe(invalid);
+    expect(normalizeSiteApiEndpointBaseUrl(' https://example.com/v1///?key=value#fragment ')).toBe('https://example.com/v1');
+    expect(normalizeSiteApiEndpointBaseUrl('////')).toBe('');
   });
 
   it('returns a synthetic site-url fallback when the site has no configured api endpoints', async () => {

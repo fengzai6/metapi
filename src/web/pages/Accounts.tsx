@@ -1,8 +1,12 @@
+import { formInputStyle } from '../components/formStyles.js';
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { api } from "../api.js";
 import CenteredModal from "../components/CenteredModal.js";
 import ResponsiveFilterPanel from "../components/ResponsiveFilterPanel.js";
+import EnabledOnlyToggle from "../components/EnabledOnlyToggle.js";
+import { useStoredBoolean } from "../components/useStoredBoolean.js";
+import { ACCOUNTS_ENABLED_ONLY_STORAGE_KEY } from "../appLocalState.js";
 import ResponsiveFormGrid from "../components/ResponsiveFormGrid.js";
 import ResponsiveBatchActionBar from "../components/ResponsiveBatchActionBar.js";
 import { useToast } from "../components/Toast.js";
@@ -12,6 +16,7 @@ import { useIsMobile } from "../components/useIsMobile.js";
 import DeleteConfirmModal from "../components/DeleteConfirmModal.js";
 import SiteBadgeLink from "../components/SiteBadgeLink.js";
 import AccountModelsModal from "./accounts/AccountModelsModal.js";
+import AccountProxyField from "./accounts/AccountProxyField.js";
 import {
   buildAddAccountPrereqHint,
   buildVerifyFailureHint,
@@ -33,7 +38,7 @@ import {
   sortItemsForDisplay,
   type SortMode,
 } from "./helpers/listSorting.js";
-import { shouldIgnoreRowSelectionClick } from "./helpers/rowSelection.js";
+import { shouldIgnoreRowSelectionClick, toggleSelectAllVisible } from "./helpers/rowSelection.js";
 import { SITE_DOCS_URL } from "../docsLink.js";
 import { getSiteInitializationPreset } from "../../shared/siteInitializationPresets.js";
 import { parseBatchApiKeys } from "../../shared/apiKeyBatch.js";
@@ -73,7 +78,7 @@ const ACCOUNT_SEGMENTS: Array<{
 const SITE_SELECT_SEARCH_PLACEHOLDER = "筛选站点（名称 / 平台 / URL）";
 
 function createLoginForm() {
-  return { siteId: 0, username: "", password: "" };
+  return { siteId: 0, username: "", password: "", proxyUrl: "" };
 }
 
 function createTokenForm(credentialMode: "session" | "apikey" = "session") {
@@ -84,6 +89,7 @@ function createTokenForm(credentialMode: "session" | "apikey" = "session") {
     platformUserId: "",
     refreshToken: "",
     tokenExpiresAt: "",
+    proxyUrl: "",
     credentialMode,
     skipModelFetch: false,
   };
@@ -115,6 +121,7 @@ export default function Accounts() {
   const [sites, setSites] = useState<any[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [sortMode, setSortMode] = useState<SortMode>("custom");
+  const [enabledOnly, setEnabledOnly] = useStoredBoolean(ACCOUNTS_ENABLED_ONLY_STORAGE_KEY);
   const [highlightAccountId, setHighlightAccountId] = useState<number | null>(
     null,
   );
@@ -164,6 +171,13 @@ export default function Accounts() {
   const [rebindVerifyResult, setRebindVerifyResult] = useState<any>(null);
   const [rebindVerifying, setRebindVerifying] = useState(false);
   const [rebindSaving, setRebindSaving] = useState(false);
+  // Sub2API sites can be rebound with the site email + password, which also
+  // captures a refresh token; every other platform still pastes a session.
+  const [rebindMode, setRebindMode] = useState<"password" | "token">("token");
+  const [rebindLoginForm, setRebindLoginForm] = useState({
+    email: "",
+    password: "",
+  });
   const [modelModal, setModelModal] = useState<{
     open: boolean;
     account: any | null;
@@ -194,6 +208,8 @@ export default function Accounts() {
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastRebindTargetRef = useRef<any | null>(null);
   const modelModalRequestSeqRef = useRef(0);
+  const rebindOperationRef = useRef(0);
+  const tokenVerificationRequestRef = useRef(0);
   const toast = useToast();
   if (rebindTarget) lastRebindTargetRef.current = rebindTarget;
   const activeRebindTarget = rebindTarget || lastRebindTargetRef.current;
@@ -205,10 +221,8 @@ export default function Accounts() {
       const snapshot = await api.getAccountsSnapshot(
         forceRefresh ? { refresh: true } : undefined,
       );
-      const nextAccounts = Array.isArray(snapshot?.accounts)
-        ? snapshot.accounts
-        : [];
-      const nextSites = Array.isArray(snapshot?.sites) ? snapshot.sites : [];
+      const nextAccounts = snapshot.accounts;
+      const nextSites = snapshot.sites;
       setAccounts(nextAccounts);
       setSites(nextSites);
       setSelectedAccountIds((current) =>
@@ -225,6 +239,13 @@ export default function Accounts() {
   useEffect(() => {
     void load();
   }, []);
+
+  useEffect(() => {
+    tokenVerificationRequestRef.current += 1;
+    setVerifyResult(null);
+    setVerifying(false);
+    return () => { tokenVerificationRequestRef.current += 1; };
+  }, [tokenForm.siteId, tokenForm.accessToken, tokenForm.platformUserId, tokenForm.proxyUrl, activeSegment, addMode, showAdd]);
 
   const selectedTokenSite = useMemo(
     () => sites.find((item) => item.id === tokenForm.siteId) || null,
@@ -250,6 +271,7 @@ export default function Accounts() {
     ],
     [sites],
   );
+  const isSub2ApiLoginSelected = sites.find((site: any) => site.id === loginForm.siteId)?.platform?.toLowerCase() === "sub2api";
   const isSub2ApiSelected =
     (selectedTokenSite?.platform || "").toLowerCase() === "sub2api";
   const activeAddCredentialMode =
@@ -298,9 +320,15 @@ export default function Accounts() {
   const visibleAccounts = useMemo(() => {
     if (activeSegment === "tokens") return [];
     return sortedAccounts.filter(
-      (account) => resolveAccountCredentialMode(account) === activeSegment,
+      (account) => resolveAccountCredentialMode(account) === activeSegment
+        && (!enabledOnly || (account.status !== "disabled" && account.site?.status !== "disabled")),
     );
-  }, [activeSegment, sortedAccounts]);
+  }, [activeSegment, sortedAccounts, enabledOnly]);
+  useEffect(() => {
+    if (!enabledOnly) return;
+    setSelectedAccountIds((current) => current.filter((id) => accounts.some((account) => account.id === id
+      && account.status !== "disabled" && account.site?.status !== "disabled")));
+  }, [accounts, enabledOnly]);
   const allVisibleAccountsSelected =
     visibleAccounts.length > 0 &&
     visibleAccounts.every((account) => selectedAccountIds.includes(account.id));
@@ -386,7 +414,7 @@ export default function Accounts() {
     if (!loginForm.siteId || !loginForm.username || !loginForm.password) return;
     setSaving(true);
     try {
-      const result = await api.loginAccount(loginForm);
+      const result = await api.loginAccount({ ...loginForm, proxyUrl: loginForm.proxyUrl.trim() || undefined });
       if (result.success) {
         closeAddPanel();
         const msg = result.apiTokenFound
@@ -413,6 +441,7 @@ export default function Accounts() {
       return;
     }
     const credentialMode = activeSegment === "apikey" ? "apikey" : "session";
+    const requestId = ++tokenVerificationRequestRef.current;
     setVerifying(true);
     setVerifyResult(null);
     try {
@@ -423,7 +452,9 @@ export default function Accounts() {
           ? parseInt(tokenForm.platformUserId)
           : undefined,
         credentialMode,
+        proxyUrl: tokenForm.proxyUrl.trim() || undefined,
       });
+      if (tokenVerificationRequestRef.current !== requestId) return;
       setVerifyResult(result);
       if (result.success) {
         if (result.tokenType === "apikey") {
@@ -441,10 +472,11 @@ export default function Accounts() {
         );
       }
     } catch (e: any) {
+      if (tokenVerificationRequestRef.current !== requestId) return;
       toast.error(normalizeVerifyFailureMessage(e?.message));
       setVerifyResult({ success: false, message: e?.message });
     } finally {
-      setVerifying(false);
+      if (tokenVerificationRequestRef.current === requestId) setVerifying(false);
     }
   };
 
@@ -480,6 +512,7 @@ export default function Accounts() {
             : undefined,
         credentialMode,
         skipModelFetch: tokenForm.skipModelFetch,
+        proxyUrl: tokenForm.proxyUrl.trim() || undefined,
       });
       if (result?.batch) {
         closeAddPanel();
@@ -556,46 +589,6 @@ export default function Accounts() {
       if (successMsg) toast.success(successMsg);
     } catch (e: any) {
       toast.error(e.message || "操作失败");
-    } finally {
-      setActionLoading((s) => ({ ...s, [key]: false }));
-      void load(true);
-    }
-  };
-
-  const formatModelSuccess = (refresh: any) => {
-    const models = Array.isArray(refresh?.modelsPreview)
-      ? refresh.modelsPreview
-      : [];
-    const count = Number.isFinite(refresh?.modelCount)
-      ? refresh.modelCount
-      : models.length;
-    if (models.length === 0) return `已获取到模型（共 ${count} 个）`;
-    const preview = models.slice(0, 6).join("、");
-    const suffix = `（共 ${count} 个）`;
-    return `已获取到模型：${preview}${suffix}`;
-  };
-
-  const formatModelFailure = (refresh: any, messageFallback?: string) => {
-    const code = refresh?.errorCode;
-    if (code === "timeout") return "模型获取失败（请求超时）";
-    if (code === "unauthorized") return "模型获取失败，API Key 已无效";
-    if (code === "empty_models") return "模型获取失败：未获取到可用模型";
-    return messageFallback || refresh?.errorMessage || "模型获取失败";
-  };
-
-  const handleCheckModels = async (accountId: number) => {
-    const key = `models-${accountId}`;
-    setActionLoading((s) => ({ ...s, [key]: true }));
-    try {
-      const result = await api.checkModels(accountId);
-      const refresh = result?.refresh;
-      if (!refresh || refresh.status !== "success") {
-        toast.error(formatModelFailure(refresh, result?.message));
-      } else {
-        toast.success(formatModelSuccess(refresh));
-      }
-    } catch (e: any) {
-      toast.error(e.message || "模型获取失败");
     } finally {
       setActionLoading((s) => ({ ...s, [key]: false }));
       void load(true);
@@ -746,16 +739,7 @@ export default function Accounts() {
     }
   };
 
-  const inputStyle: React.CSSProperties = {
-    width: "100%",
-    padding: "10px 14px",
-    border: "1px solid var(--color-border)",
-    borderRadius: "var(--radius-sm)",
-    fontSize: 13,
-    outline: "none",
-    background: "var(--color-bg)",
-    color: "var(--color-text-primary)",
-  };
+  const inputStyle = formInputStyle;
 
   const runtimeHealthMap: Record<
     string,
@@ -822,7 +806,12 @@ export default function Accounts() {
         : state === "unhealthy"
           ? "最近健康检查失败"
           : "尚未获取运行健康信息");
-    return { state, reason, ...cfg };
+    const badgeLabel = account.runtimeHealth?.source === 'checkin'
+      ? reason.startsWith('签到检测') ? '待检测签到'
+        : reason.startsWith('人工签到') || reason === '站点开启了 Turnstile 校验，需要人工签到' ? '人工签到'
+          : reason === '奖励未验证' || reason === '签到正常' ? reason : undefined
+      : undefined;
+    return { state, reason, ...cfg, label: badgeLabel ?? cfg.label };
   };
 
   const resolveAccountCapabilities = (account: any) => {
@@ -898,7 +887,7 @@ export default function Accounts() {
     direction: "up" | "down",
   ) => {
     const key = `reorder-${account.id}`;
-    const updates = buildCustomReorderUpdates(accounts, account.id, direction);
+    const updates = buildCustomReorderUpdates(accounts, account.id, direction, visibleAccounts.map((item) => item.id));
     if (updates.length === 0) return;
 
     setActionLoading((s) => ({ ...s, [key]: true }));
@@ -926,7 +915,7 @@ export default function Accounts() {
 
   const extractManagedSub2ApiAuth = (account: any) => {
     const parsed = parseAccountExtraConfig(account);
-    const auth = parsed?.sub2apiAuth || {};
+    const auth = parsed.sub2apiAuth || {};
     return {
       refreshToken:
         typeof auth.refreshToken === "string" ? auth.refreshToken : "",
@@ -936,7 +925,7 @@ export default function Accounts() {
 
   const openEditPanel = (account: any) => {
     const managedAuth = extractManagedSub2ApiAuth(account);
-    const proxyUrl = parseAccountExtraConfig(account)?.proxyUrl || "";
+    const proxyUrl = parseAccountExtraConfig(account).proxyUrl || "";
     closeAddPanel();
     setRebindTarget(null);
     setEditingAccount(account);
@@ -1000,20 +989,9 @@ export default function Accounts() {
     );
   };
 
-  const toggleSelectAllVisibleAccounts = (checked: boolean) => {
-    if (!checked) {
-      setSelectedAccountIds((current) =>
-        current.filter(
-          (id) => !visibleAccounts.some((account) => account.id === id),
-        ),
-      );
-      return;
-    }
-    setSelectedAccountIds((current) =>
-      Array.from(
-        new Set([...current, ...visibleAccounts.map((account) => account.id)]),
-      ),
-    );
+  const selectVisibleAccounts = (checked: boolean) => {
+    const visibleIds = visibleAccounts.map((account) => account.id);
+    setSelectedAccountIds((current) => toggleSelectAllVisible(current, visibleIds, checked));
   };
 
   const toggleAccountDetails = (accountId: number) => {
@@ -1094,7 +1072,7 @@ export default function Accounts() {
 
   const extractPlatformUserId = (account: any): string => {
     const parsed = parseAccountExtraConfig(account);
-    const raw = parsed?.platformUserId;
+    const raw = parsed.platformUserId;
     const value = Number.parseInt(String(raw ?? ""), 10);
     if (Number.isFinite(value) && value > 0) return String(value);
     const guessed = Number.parseInt(
@@ -1105,19 +1083,71 @@ export default function Accounts() {
   };
 
   const openRebindPanel = (account: any) => {
+    rebindOperationRef.current += 1;
+    setRebindSaving(false);
     closeAddPanel();
     setEditingAccount(null);
     setRebindTarget(account);
     setRebindForm(createRebindForm(extractPlatformUserId(account)));
     setRebindVerifyResult(null);
+    const isSub2ApiSite =
+      (account?.site?.platform || "").toLowerCase() === "sub2api";
+    setRebindMode(isSub2ApiSite ? "password" : "token");
+    const displayName = resolveAccountDisplayName(account) || "";
+    setRebindLoginForm({
+      email: displayName.includes("@") ? displayName : "",
+      password: "",
+    });
   };
 
   const closeRebindPanel = () => {
+    rebindOperationRef.current += 1;
     setRebindTarget(null);
     setRebindForm(createRebindForm());
     setRebindVerifyResult(null);
     setRebindVerifying(false);
     setRebindSaving(false);
+    setRebindLoginForm({ email: "", password: "" });
+  };
+
+  // Rebind through the site's own login form: the password login also returns
+  // a fresh refresh token, so the account keeps renewing itself later.
+  const handlePasswordRebind = async () => {
+    if (!rebindTarget) return;
+    const email = rebindLoginForm.email.trim();
+    const password = rebindLoginForm.password;
+    if (!email || !password) {
+      toast.error("请输入站点邮箱和密码");
+      return;
+    }
+    const operation = ++rebindOperationRef.current;
+    setRebindSaving(true);
+    try {
+      const result = await api.loginAccount({
+        accountId: rebindTarget.id,
+        siteId: rebindTarget.siteId,
+        username: email,
+        password,
+      });
+      if (operation !== rebindOperationRef.current) { void load(true); return; }
+      if (!result?.success) {
+        toast.error(result?.message || "登录失败");
+        return;
+      }
+      if (result.account?.id && result.account.id !== rebindTarget.id) {
+        toast.info(
+          `登录成功，但站点返回的账号对应新建记录（ID ${result.account.id}），当前记录未复用，请在列表中确认`,
+        );
+      } else {
+        toast.success("已用邮箱密码重新绑定，会话与 refresh_token 均已更新");
+      }
+      closeRebindPanel();
+      load(true);
+    } catch (e: any) {
+      if (operation === rebindOperationRef.current) toast.error(e?.message || "登录失败");
+    } finally {
+      if (operation === rebindOperationRef.current) setRebindSaving(false);
+    }
   };
 
   const handleVerifyRebindToken = async () => {
@@ -1258,6 +1288,7 @@ export default function Accounts() {
         <h2 className="page-title">{tr("连接管理")}</h2>
         {activeSegment !== "tokens" && (
           <div className="page-actions accounts-page-actions">
+            {!isMobile && <EnabledOnlyToggle checked={enabledOnly} onChange={setEnabledOnly} />}
             {isMobile ? (
               <>
                 <button
@@ -1272,7 +1303,7 @@ export default function Accounts() {
                   type="button"
                   data-testid="accounts-mobile-select-all"
                   onClick={() =>
-                    toggleSelectAllVisibleAccounts(!allVisibleAccountsSelected)
+                    selectVisibleAccounts(!allVisibleAccountsSelected)
                   }
                   className="btn btn-ghost"
                   style={{ border: "1px solid var(--color-border)" }}
@@ -1364,6 +1395,7 @@ export default function Accounts() {
         mobileTitle="连接排序与操作"
         mobileContent={
           <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+            <EnabledOnlyToggle checked={enabledOnly} onChange={setEnabledOnly} />
             <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
               <div style={{ fontSize: 12, color: "var(--color-text-muted)" }}>
                 排序方式
@@ -1478,7 +1510,7 @@ export default function Accounts() {
         loading={
           batchActionLoading ||
           (deleteConfirm?.mode === "single" &&
-            !!actionLoading[`delete-${deleteConfirm?.accountId}`])
+            !!actionLoading[`delete-${deleteConfirm.accountId}`])
         }
         description={
           deleteConfirm?.mode === "single" ? (
@@ -1694,7 +1726,7 @@ export default function Accounts() {
                       </div>
                     </div>
                     <ModernSelect
-                      value={String(tokenForm.siteId || 0)}
+                      value={String(tokenForm.siteId)}
                       onChange={(nextValue) => {
                         const nextSiteId = Number.parseInt(nextValue, 10) || 0;
                         setTokenForm((f) => ({ ...f, siteId: nextSiteId }));
@@ -1704,6 +1736,10 @@ export default function Accounts() {
                       placeholder="选择站点"
                       searchable
                       searchPlaceholder={SITE_SELECT_SEARCH_PLACEHOLDER}
+                    />
+                    <AccountProxyField
+                      value={tokenForm.proxyUrl}
+                      onChange={(proxyUrl) => setTokenForm((current) => ({ ...current, proxyUrl }))}
                     />
                     <input
                       placeholder="连接名称（可选）"
@@ -2002,10 +2038,12 @@ export default function Accounts() {
                     }}
                   >
                     <div className="info-tip">
-                      输入目标站点的账号密码，将自动登录并获取访问令牌和 API Key
+                      {isSub2ApiLoginSelected
+                        ? "输入该 Sub2API 站点的登录邮箱和密码，将自动获取会话与 refresh_token"
+                        : "输入目标站点的账号密码，将自动登录并获取访问令牌和 API Key"}
                     </div>
                     <ModernSelect
-                      value={String(loginForm.siteId || 0)}
+                      value={String(loginForm.siteId)}
                       onChange={(nextValue) => {
                         const nextSiteId = Number.parseInt(nextValue, 10) || 0;
                         setLoginForm((f) => ({ ...f, siteId: nextSiteId }));
@@ -2015,8 +2053,12 @@ export default function Accounts() {
                       searchable
                       searchPlaceholder={SITE_SELECT_SEARCH_PLACEHOLDER}
                     />
+                    <AccountProxyField
+                      value={loginForm.proxyUrl}
+                      onChange={(proxyUrl) => setLoginForm((current) => ({ ...current, proxyUrl }))}
+                    />
                     <input
-                      placeholder="用户名"
+                      placeholder={isSub2ApiLoginSelected ? "邮箱" : "用户名"}
                       value={loginForm.username}
                       onChange={(e) =>
                         setLoginForm((f) => ({
@@ -2028,6 +2070,7 @@ export default function Accounts() {
                     />
                     <input
                       type="password"
+                      autoComplete="current-password"
                       placeholder="密码"
                       value={loginForm.password}
                       onChange={(e) =>
@@ -2037,8 +2080,18 @@ export default function Accounts() {
                         }))
                       }
                       onKeyDown={(e) => e.key === "Enter" && handleLoginAdd()}
-                      style={inputStyle}
+                      spellCheck={false}
+                      style={{
+                        ...inputStyle,
+                        fontFamily: "var(--font-mono)",
+                      }}
                     />
+                    {isSub2ApiLoginSelected && (
+                      <div className="info-tip">
+                        站点开启验证码或两步验证时，账号密码登录会被拦截，请改用
+                        Session Token 添加。
+                      </div>
+                    )}
                     <button
                       onClick={handleLoginAdd}
                       disabled={
@@ -2127,7 +2180,7 @@ export default function Accounts() {
                   </div>
                 )}
                 <ModernSelect
-                  value={String(tokenForm.siteId || 0)}
+                  value={String(tokenForm.siteId)}
                   onChange={(nextValue) => {
                     const nextSiteId = Number.parseInt(nextValue, 10) || 0;
                     setTokenForm((f) => ({
@@ -2148,6 +2201,10 @@ export default function Accounts() {
                   placeholder="选择站点"
                   searchable
                   searchPlaceholder={SITE_SELECT_SEARCH_PLACEHOLDER}
+                />
+                <AccountProxyField
+                  value={tokenForm.proxyUrl}
+                  onChange={(proxyUrl) => setTokenForm((current) => ({ ...current, proxyUrl }))}
                 />
                 <input
                   placeholder="连接名称（可选）"
@@ -2387,7 +2444,11 @@ export default function Accounts() {
             <CenteredModal
               open={Boolean(rebindTarget)}
               onClose={closeRebindPanel}
-              title="重新绑定 Session Token"
+              title={
+                isRebindSub2Api && rebindMode === "password"
+                  ? "用邮箱密码重新绑定"
+                  : "重新绑定 Session Token"
+              }
               maxWidth={820}
               bodyStyle={{ display: "flex", flexDirection: "column", gap: 12 }}
               footer={
@@ -2406,9 +2467,130 @@ export default function Accounts() {
                     }}
                   >
                     连接: {resolveAccountDisplayName(activeRebindTarget)} @{" "}
-                    {activeRebindTarget.site?.name || "-"}。请粘贴新的 Session
-                    Token，验证成功后再绑定。
+                    {activeRebindTarget.site?.name || "-"}。
+                    {isRebindSub2Api && rebindMode === "password"
+                      ? "输入该站点的登录邮箱和密码，登录成功后会自动更新会话与 refresh_token。"
+                      : "请粘贴新的 Session Token，验证成功后再绑定。"}
                   </div>
+
+                  {isRebindSub2Api && (
+                    <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
+                      <button
+                        disabled={rebindSaving}
+                        onClick={() => setRebindMode("password")}
+                        className={
+                          rebindMode === "password"
+                            ? "btn btn-primary"
+                            : "btn btn-ghost"
+                        }
+                        style={
+                          rebindMode === "password"
+                            ? undefined
+                            : { border: "1px solid var(--color-border)" }
+                        }
+                      >
+                        邮箱密码
+                      </button>
+                      <button
+                        disabled={rebindSaving}
+                        onClick={() => setRebindMode("token")}
+                        className={
+                          rebindMode === "token"
+                            ? "btn btn-primary"
+                            : "btn btn-ghost"
+                        }
+                        style={
+                          rebindMode === "token"
+                            ? undefined
+                            : { border: "1px solid var(--color-border)" }
+                        }
+                      >
+                        Session Token
+                      </button>
+                    </div>
+                  )}
+
+                  {isRebindSub2Api && rebindMode === "password" && (
+                    <>
+                      <div
+                        style={{
+                          display: "grid",
+                          gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)",
+                          gap: 10,
+                          marginBottom: 4,
+                        }}
+                      >
+                        <input
+                          placeholder="站点登录邮箱"
+                          value={rebindLoginForm.email}
+                          onChange={(e) =>
+                            setRebindLoginForm((prev) => ({
+                              ...prev,
+                              email: e.target.value,
+                            }))
+                          }
+                          spellCheck={false}
+                          style={inputStyle}
+                        />
+                        <input
+                          type="password"
+                          autoComplete="current-password"
+                          placeholder="登录密码"
+                          value={rebindLoginForm.password}
+                          onChange={(e) =>
+                            setRebindLoginForm((prev) => ({
+                              ...prev,
+                              password: e.target.value,
+                            }))
+                          }
+                          spellCheck={false}
+                          style={{
+                            ...inputStyle,
+                            fontFamily: "var(--font-mono)",
+                          }}
+                        />
+                      </div>
+                      <div
+                        style={{
+                          fontSize: 12,
+                          color: "var(--color-text-muted)",
+                          marginBottom: 10,
+                        }}
+                      >
+                        密码会加密保存在账号配置里，用于会话过期时自动重登；站点开启验证码或两步验证时请改用
+                        Session Token。
+                      </div>
+                      <div style={{ display: "flex", gap: 8 }}>
+                        <button
+                          onClick={handlePasswordRebind}
+                          disabled={
+                            rebindSaving ||
+                            !rebindLoginForm.email.trim() ||
+                            !rebindLoginForm.password
+                          }
+                          className="btn btn-success"
+                        >
+                          {rebindSaving ? (
+                            <>
+                              <span
+                                className="spinner spinner-sm"
+                                style={{
+                                  borderTopColor: "white",
+                                  borderColor: "rgba(255,255,255,0.3)",
+                                }}
+                              />
+                              登录中...
+                            </>
+                          ) : (
+                            "登录并重新绑定"
+                          )}
+                        </button>
+                      </div>
+                    </>
+                  )}
+
+                  {(!isRebindSub2Api || rebindMode === "token") && (
+                    <>
 
                   <div
                     style={{
@@ -2573,6 +2755,8 @@ export default function Accounts() {
                       )}
                     </button>
                   </div>
+                    </>
+                  )}
                 </>
               ) : null}
             </CenteredModal>
@@ -2791,9 +2975,9 @@ export default function Accounts() {
                                 ? "API Key"
                                 : "Session"}
                             </span>
-                            {parseAccountExtraConfig(a)?.proxyUrl && (
+                            {parseAccountExtraConfig(a).proxyUrl && (
                               <span
-                                className="badge badge-purple"
+                                className="badge badge-info"
                                 style={{ fontSize: 10 }}
                               >
                                 代理
@@ -3003,7 +3187,7 @@ export default function Accounts() {
                                     disabled={
                                       !!actionLoading[`reorder-${a.id}`]
                                     }
-                                    className="btn btn-link btn-link-muted"
+                                    className="btn btn-link"
                                   >
                                     ↑ 上移
                                   </button>
@@ -3014,7 +3198,7 @@ export default function Accounts() {
                                     disabled={
                                       !!actionLoading[`reorder-${a.id}`]
                                     }
-                                    className="btn btn-link btn-link-muted"
+                                    className="btn btn-link"
                                   >
                                     ↓ 下移
                                   </button>
@@ -3100,7 +3284,7 @@ export default function Accounts() {
                           type="checkbox"
                           checked={allVisibleAccountsSelected}
                           onChange={(e) =>
-                            toggleSelectAllVisibleAccounts(e.target.checked)
+                            selectVisibleAccounts(e.target.checked)
                           }
                         />
                       </th>
@@ -3160,9 +3344,9 @@ export default function Accounts() {
                                   ? "API Key"
                                   : "Session"}
                               </span>
-                              {parseAccountExtraConfig(a)?.proxyUrl && (
+                              {parseAccountExtraConfig(a).proxyUrl && (
                                 <span
-                                  className="badge badge-purple"
+                                  className="badge badge-info"
                                   style={{ fontSize: 10 }}
                                 >
                                   代理
@@ -3327,7 +3511,7 @@ export default function Accounts() {
                                     disabled={
                                       !!actionLoading[`reorder-${a.id}`]
                                     }
-                                    className="btn btn-link btn-link-muted"
+                                    className="btn btn-link"
                                   >
                                     ↑
                                   </button>
@@ -3338,7 +3522,7 @@ export default function Accounts() {
                                     disabled={
                                       !!actionLoading[`reorder-${a.id}`]
                                     }
-                                    className="btn btn-link btn-link-muted"
+                                    className="btn btn-link"
                                   >
                                     ↓
                                   </button>
@@ -3445,12 +3629,12 @@ export default function Accounts() {
                   />
                 </svg>
                 <div className="empty-state-title">
-                  {activeSegment === "apikey"
+                  {enabledOnly ? tr("暂无启用的连接") : activeSegment === "apikey"
                     ? "暂无 API Key 连接"
                     : "暂无 Session 连接"}
                 </div>
                 <div className="empty-state-desc">
-                  {activeSegment === "apikey"
+                  {enabledOnly ? tr('关闭“隐藏已禁用”可查看已禁用项。') : activeSegment === "apikey"
                     ? sites.length > 0
                       ? "请为现有站点补充 API Key 连接"
                       : "请先添加站点，然后为站点补充 API Key 连接"

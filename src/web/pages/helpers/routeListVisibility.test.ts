@@ -1,23 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import {
+  isExactTokenRouteModelPattern as isExactModelPattern,
+  matchesTokenRouteModelPattern as matchesModelPattern,
+} from '../../../shared/tokenRoutePatterns.js';
 import { buildVisibleRouteList, type RouteListVisibilityItem } from './routeListVisibility.js';
-
-function isExactModelPattern(pattern: string): boolean {
-  const normalized = (pattern || '').trim();
-  return !!normalized && !normalized.includes('*') && !normalized.startsWith('re:');
-}
-
-function matchesModelPattern(model: string, pattern: string): boolean {
-  const normalized = (pattern || '').trim();
-  if (!normalized) return false;
-  if (normalized === '*') return true;
-  if (normalized.startsWith('re:')) {
-    return new RegExp(normalized.slice(3)).test(model);
-  }
-  if (normalized.endsWith('*')) {
-    return model.startsWith(normalized.slice(0, -1));
-  }
-  return model === normalized;
-}
 
 function buildRoute(partial: Partial<RouteListVisibilityItem> & Pick<RouteListVisibilityItem, 'id' | 'modelPattern'>): RouteListVisibilityItem {
   return {

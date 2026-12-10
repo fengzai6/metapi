@@ -1,3 +1,4 @@
+import '../../test-fixtures/isolatedDb.js';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { AddressInfo } from 'node:net';
@@ -117,6 +118,12 @@ describe('NewApiAdapter', () => {
           try {
             payload = JSON.parse(bodyRaw || '{}');
           } catch {}
+
+          if (payload.username === 'esa-login-fixture') {
+            res.writeHead(403, { 'Content-Type': 'text/html; charset=utf-8' });
+            res.end('<html><meta name="aliyun_waf_aa" content="fixture"></html>');
+            return;
+          }
 
           const isShieldLogin =
             payload.username === SHIELD_LOGIN_USERNAME &&
@@ -642,6 +649,28 @@ describe('NewApiAdapter', () => {
     expect(token).toBe('api-key-from-token-list');
   });
 
+  it('continues cookie check-in after an ESA challenge on sign_in', async () => {
+    const upstream = createServer((req, res) => {
+      if (req.url === '/api/user/sign_in') {
+        res.writeHead(403, { 'content-type': 'text/html' }).end('<html><meta name="aliyun_waf_aa" content="fixture"></html>');
+      } else if (req.url === '/api/user/checkin') {
+        res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ success: true, message: 'claimed', data: { reward: 2 } }));
+      } else res.writeHead(404).end();
+    });
+    await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve));
+    try {
+      const address = upstream.address() as AddressInfo;
+      expect(await new NewApiAdapter().checkin(`http://127.0.0.1:${address.port}`, 'session=fixture', 42)).toMatchObject({ success: true });
+    } finally { await new Promise<void>((resolve) => upstream.close(() => resolve())); }
+  });
+
+  it('reports an ESA browser challenge and sends the login only once', async () => {
+    const adapter = new NewApiAdapter();
+    const result = await adapter.login(baseUrl, 'esa-login-fixture', 'fixture');
+    expect(result).toEqual({ success: false, message: expect.stringContaining('阿里云 ESA 浏览器验证') });
+    expect(requests.filter((request) => request.url === '/api/user/login')).toHaveLength(1);
+  });
+
   it('solves anyrouter acw challenge for account-password login', async () => {
     const adapter = new NewApiAdapter();
     const result = await adapter.login(baseUrl, SHIELD_LOGIN_USERNAME, SHIELD_LOGIN_PASSWORD);
@@ -694,6 +723,7 @@ describe('NewApiAdapter', () => {
 
     expect(result.tokenType).toBe('session');
     expect(result.userInfo?.username).toBe('cookie-user-id-required');
+    expect(result.platformUserId).toBe(8899);
     expect(result.apiToken).toBe('cookie-user-key');
     expect(
       requests.some((r) => r.url === '/api/user/self' && r.headers['new-api-user'] === '8899'),
@@ -706,6 +736,7 @@ describe('NewApiAdapter', () => {
 
     expect(result.tokenType).toBe('session');
     expect(result.userInfo?.username).toBe('x-user-id-cookie-user');
+    expect(result.platformUserId).toBe(448);
     expect(result.apiToken).toBe('cookie-x-user-id-key');
     expect(
       requests.some((r) => r.url === '/api/user/self' && r.headers['x-user-id'] === '448'),
@@ -721,6 +752,7 @@ describe('NewApiAdapter', () => {
 
     expect(result.tokenType).toBe('session');
     expect(result.userInfo?.username).toBe('linuxdo_131936');
+    expect(result.platformUserId).toBe(131936);
     expect(typeof result.apiToken === 'string' && result.apiToken.length > 0).toBe(true);
     expect(
       requests.some(
@@ -764,6 +796,7 @@ describe('NewApiAdapter', () => {
     const checkin = await adapter.checkin(baseUrl, COOKIE_SHIELDED_TOKEN);
 
     expect(balance).toEqual({
+      currency: 'USD',
       quota: 8.4,
       used: 2.4,
       balance: 6,

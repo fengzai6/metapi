@@ -333,9 +333,9 @@ export default function AddChannelModal({
           ) : (
             <>
               {filteredAccounts.map((account) => {
-                const isSelected = !!selectedAccounts[account.id];
-                const tokens = resolveTokensForAccount(account.id);
                 const selection = selectedAccounts[account.id];
+                const isSelected = !!selection;
+                const tokens = resolveTokensForAccount(account.id);
                 const isExisting = existingChannelAccountIds?.has(account.id);
                 const isLoadingTokens = !!loadingTokensByAccountId[account.id];
                 const tokenBinding = describeTokenBinding(tokens, selection?.tokenId || 0);

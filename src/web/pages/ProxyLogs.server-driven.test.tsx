@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, create, type ReactTestInstance } from 'react-test-renderer';
+import { act, create } from 'react-test-renderer';
+import { collectText, flushMicrotasks } from '../test-utils/renderer.js';
 import { MemoryRouter } from 'react-router-dom';
 import ModernSelect from '../components/ModernSelect.js';
 import { ToastProvider } from '../components/Toast.js';
 import ProxyLogs from './ProxyLogs.js';
+import { formatDateTimeLocal } from './helpers/checkinLogTime.js';
 
 const { apiMock } = vi.hoisted(() => ({
   apiMock: {
@@ -22,21 +24,6 @@ const { apiMock } = vi.hoisted(() => ({
 vi.mock('../api.js', () => ({
   api: apiMock,
 }));
-
-function collectText(node: ReactTestInstance): string {
-  return (node.children || []).map((child) => {
-    if (typeof child === 'string') return child;
-    return collectText(child);
-  }).join('');
-}
-
-async function flushMicrotasks() {
-  await act(async () => {
-    await Promise.resolve();
-    await Promise.resolve();
-    await Promise.resolve();
-  });
-}
 
 function buildListResponse(overrides?: Partial<{
   items: any[];
@@ -263,7 +250,7 @@ describe('ProxyLogs server-driven page', () => {
           </MemoryRouter>,
         );
       });
-      await flushMicrotasks();
+      await flushMicrotasks(3);
 
       expect(apiMock.getProxyLogs).toHaveBeenCalledWith({
         limit: 50,
@@ -293,6 +280,32 @@ describe('ProxyLogs server-driven page', () => {
     }
   });
 
+  it('renders the localized log time, compact summary and filter drawer on mobile', async () => {
+    vi.stubGlobal('window', { innerWidth: 375 });
+    apiMock.getProxyDebugTraces.mockResolvedValue({ items: [] });
+    let root!: WebTestRenderer;
+    try {
+      await act(async () => {
+        root = create(<MemoryRouter><ToastProvider><ProxyLogs /></ToastProvider></MemoryRouter>);
+      });
+      await flushMicrotasks(3);
+      const card = root.root.findByProps({ className: 'mobile-card is-compact' });
+      expect(collectText(card.findByProps({ className: 'mobile-card-title' }))).toBe('gpt-4o');
+      expect(collectText(card.findByProps({ className: 'mobile-card-subtitle' })))
+        .toBe(formatDateTimeLocal('2026-03-09 16:00:00'));
+      const summary = card.findByProps({ className: 'mobile-summary-grid' });
+      expect(collectText(summary)).toContain('输入10');
+      expect(collectText(summary)).toContain('输出5');
+
+      const filter = root.root.find((node) => node.type === 'button' && collectText(node) === '筛选');
+      await act(async () => { filter.props.onClick(); });
+      expect(collectText(root.root.findByProps({ role: 'dialog' }))).toContain('筛选日志');
+    } finally {
+      await act(async () => { root?.unmount(); });
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('shows proxy debug traces inline and edits settings through the modal', async () => {
     let root!: WebTestRenderer;
 
@@ -306,7 +319,7 @@ describe('ProxyLogs server-driven page', () => {
           </MemoryRouter>,
         );
       });
-      await flushMicrotasks();
+      await flushMicrotasks(3);
 
       expect(apiMock.getRuntimeSettings).toHaveBeenCalled();
       expect(apiMock.getProxyDebugTraces).toHaveBeenCalled();
@@ -322,7 +335,7 @@ describe('ProxyLogs server-driven page', () => {
       await act(async () => {
         debugSettingsButton.props.onClick();
       });
-      await flushMicrotasks();
+      await flushMicrotasks(3);
 
       const traceEnabledToggle = root.root.find((node) => (
         node.type === 'input'
@@ -359,7 +372,7 @@ describe('ProxyLogs server-driven page', () => {
       await act(async () => {
         saveButton.props.onClick();
       });
-      await flushMicrotasks();
+      await flushMicrotasks(3);
 
       expect(apiMock.updateRuntimeSettings).toHaveBeenCalledWith(expect.objectContaining({
         proxyDebugTraceEnabled: true,
@@ -398,7 +411,7 @@ describe('ProxyLogs server-driven page', () => {
           </MemoryRouter>,
         );
       });
-      await flushMicrotasks();
+      await flushMicrotasks(3);
 
       expect(collectText(root.root)).toContain('显示第 1 - 5 条，共 7 条');
       expect(collectText(root.root)).toContain('sess-debug-1');
@@ -419,7 +432,7 @@ describe('ProxyLogs server-driven page', () => {
       await act(async () => {
         nextPageButton.props.onClick();
       });
-      await flushMicrotasks();
+      await flushMicrotasks(3);
 
       expect(collectText(root.root)).toContain('显示第 6 - 7 条，共 7 条');
       expect(collectText(root.root)).toContain('sess-debug-6');
@@ -442,7 +455,7 @@ describe('ProxyLogs server-driven page', () => {
           </MemoryRouter>,
         );
       });
-      await flushMicrotasks();
+      await flushMicrotasks(3);
 
       const toggleButton = root.root.find((node) => (
         node.type === 'button'
@@ -460,7 +473,7 @@ describe('ProxyLogs server-driven page', () => {
       await act(async () => {
         toggleButton.props.onClick();
       });
-      await flushMicrotasks();
+      await flushMicrotasks(3);
 
       const collapsedToggleButton = root.root.find((node) => (
         node.type === 'button'
@@ -478,7 +491,7 @@ describe('ProxyLogs server-driven page', () => {
       await act(async () => {
         collapsedToggleButton.props.onClick();
       });
-      await flushMicrotasks();
+      await flushMicrotasks(3);
 
       const expandedToggleButton = root.root.find((node) => (
         node.type === 'button'
@@ -510,7 +523,7 @@ describe('ProxyLogs server-driven page', () => {
           </MemoryRouter>,
         );
       });
-      await flushMicrotasks();
+      await flushMicrotasks(3);
 
       const toggleButton = root.root.find((node) => (
         node.type === 'button'
@@ -521,7 +534,7 @@ describe('ProxyLogs server-driven page', () => {
       await act(async () => {
         toggleButton.props.onClick();
       });
-      await flushMicrotasks();
+      await flushMicrotasks(3);
 
       expect(globalThis.localStorage.setItem).toHaveBeenCalledWith('metapi.proxyLogs.debugTracePanelExpanded', 'false');
 
@@ -538,7 +551,7 @@ describe('ProxyLogs server-driven page', () => {
           </MemoryRouter>,
         );
       });
-      await flushMicrotasks();
+      await flushMicrotasks(3);
 
       const restoredToggleButton = root.root.find((node) => (
         node.type === 'button'
@@ -571,7 +584,7 @@ describe('ProxyLogs server-driven page', () => {
           </MemoryRouter>,
         );
       });
-      await flushMicrotasks();
+      await flushMicrotasks(3);
 
       expect(apiMock.getProxyDebugTraceDetail).not.toHaveBeenCalled();
 
@@ -584,7 +597,7 @@ describe('ProxyLogs server-driven page', () => {
       await act(async () => {
         viewDetailButton.props.onClick();
       });
-      await flushMicrotasks();
+      await flushMicrotasks(3);
 
       expect(apiMock.getProxyDebugTraceDetail).toHaveBeenCalledWith(701);
       expect(collectText(root.root)).toContain('原始下游请求头');
@@ -620,14 +633,14 @@ describe('ProxyLogs server-driven page', () => {
           </MemoryRouter>,
         );
       });
-      await flushMicrotasks();
+      await flushMicrotasks(3);
 
       const initialCalls = apiMock.getProxyDebugTraces.mock.calls.length;
 
       await act(async () => {
         vi.advanceTimersByTime(2100);
       });
-      await flushMicrotasks();
+      await flushMicrotasks(3);
 
       expect(apiMock.getProxyDebugTraces.mock.calls.length).toBeGreaterThan(initialCalls);
     } finally {
@@ -680,7 +693,7 @@ describe('ProxyLogs server-driven page', () => {
           </MemoryRouter>,
         );
       });
-      await flushMicrotasks();
+      await flushMicrotasks(3);
 
       const viewDetailButton = root.root.find((node) => (
         node.type === 'button'
@@ -691,7 +704,7 @@ describe('ProxyLogs server-driven page', () => {
       await act(async () => {
         viewDetailButton.props.onClick();
       });
-      await flushMicrotasks();
+      await flushMicrotasks(3);
 
       expect(collectText(root.root)).toContain('原始下游请求头');
       expect(collectText(root.root)).not.toContain('加载追踪详情中...');
@@ -699,7 +712,7 @@ describe('ProxyLogs server-driven page', () => {
       await act(async () => {
         vi.advanceTimersByTime(2100);
       });
-      await flushMicrotasks();
+      await flushMicrotasks(3);
 
       expect(collectText(root.root)).toContain('原始下游请求头');
       expect(collectText(root.root)).not.toContain('加载追踪详情中...');
@@ -715,7 +728,7 @@ describe('ProxyLogs server-driven page', () => {
           attempts: [],
         });
       });
-      await flushMicrotasks();
+      await flushMicrotasks(3);
 
       expect(collectText(root.root)).toContain('原始下游请求头');
       expect(collectText(root.root)).not.toContain('加载追踪详情中...');
@@ -741,7 +754,7 @@ describe('ProxyLogs server-driven page', () => {
           </MemoryRouter>,
         );
       });
-      await flushMicrotasks();
+      await flushMicrotasks(3);
 
       const viewDetailButton = root.root.find((node) => (
         node.type === 'button'
@@ -752,7 +765,7 @@ describe('ProxyLogs server-driven page', () => {
       await act(async () => {
         viewDetailButton.props.onClick();
       });
-      await flushMicrotasks();
+      await flushMicrotasks(3);
 
       expect(collectText(root.root)).not.toContain('Bearer demo');
 
@@ -765,7 +778,7 @@ describe('ProxyLogs server-driven page', () => {
       await act(async () => {
         expandHeadersButton.props.onClick();
       });
-      await flushMicrotasks();
+      await flushMicrotasks(3);
 
       expect(collectText(root.root)).toContain('Bearer demo');
 
@@ -778,7 +791,7 @@ describe('ProxyLogs server-driven page', () => {
       await act(async () => {
         copyButton.props.onClick({ stopPropagation: () => undefined, preventDefault: () => undefined });
       });
-      await flushMicrotasks();
+      await flushMicrotasks(3);
 
       expect(globalThis.navigator.clipboard.writeText).toHaveBeenCalledWith('{\n  "authorization": "Bearer demo"\n}');
     } finally {
@@ -799,7 +812,7 @@ describe('ProxyLogs server-driven page', () => {
           </MemoryRouter>,
         );
       });
-      await flushMicrotasks();
+      await flushMicrotasks(3);
 
       const modelBadge = root!.root.find((node) => (
         node.type === 'span'
@@ -857,7 +870,7 @@ describe('ProxyLogs server-driven page', () => {
           </MemoryRouter>,
         );
       });
-      await flushMicrotasks();
+      await flushMicrotasks(3);
 
       const row = root!.root.find((node) => (
         node.type === 'tr' && node.props['data-testid'] === 'proxy-log-row-101'
@@ -884,7 +897,7 @@ describe('ProxyLogs server-driven page', () => {
           </MemoryRouter>,
         );
       });
-      await flushMicrotasks();
+      await flushMicrotasks(3);
 
       const failedTab = root!.root.findAll((node) => (
         node.type === 'button' && collectText(node).includes('失败')
@@ -892,7 +905,7 @@ describe('ProxyLogs server-driven page', () => {
       await act(async () => {
         failedTab.props.onClick();
       });
-      await flushMicrotasks();
+      await flushMicrotasks(3);
 
       const selects = root!.root.findAllByType(ModernSelect);
       const clientSelect = selects.find((node) => node.props.placeholder === '全部客户端');
@@ -901,7 +914,7 @@ describe('ProxyLogs server-driven page', () => {
       await act(async () => {
         clientSelect!.props.onChange('app:cherry_studio');
       });
-      await flushMicrotasks();
+      await flushMicrotasks(3);
 
       const searchInput = root!.root.find((node) => (
         node.type === 'input' && node.props.placeholder === '搜索模型、下游 Key、主分组、标签...'
@@ -909,7 +922,7 @@ describe('ProxyLogs server-driven page', () => {
       await act(async () => {
         searchInput.props.onChange({ target: { value: 'mini' } });
       });
-      await flushMicrotasks();
+      await flushMicrotasks(3);
 
       expect(apiMock.getProxyLogs).toHaveBeenNthCalledWith(2, {
         limit: 50,
@@ -949,7 +962,7 @@ describe('ProxyLogs server-driven page', () => {
           </MemoryRouter>,
         );
       });
-      await flushMicrotasks();
+      await flushMicrotasks(3);
 
       const row = root!.root.find((node) => (
         node.type === 'tr' && node.props['data-testid'] === 'proxy-log-row-101'
@@ -958,19 +971,19 @@ describe('ProxyLogs server-driven page', () => {
       await act(async () => {
         row.props.onClick();
       });
-      await flushMicrotasks();
+      await flushMicrotasks(3);
 
       expect(apiMock.getProxyLogDetail).toHaveBeenCalledTimes(1);
 
       await act(async () => {
         row.props.onClick();
       });
-      await flushMicrotasks();
+      await flushMicrotasks(3);
 
       await act(async () => {
         row.props.onClick();
       });
-      await flushMicrotasks();
+      await flushMicrotasks(3);
 
       expect(apiMock.getProxyLogDetail).toHaveBeenCalledTimes(1);
       expect(apiMock.getProxyLogDetail).toHaveBeenCalledWith(101);
@@ -1026,7 +1039,7 @@ describe('ProxyLogs server-driven page', () => {
           </MemoryRouter>,
         );
       });
-      await flushMicrotasks();
+      await flushMicrotasks(3);
 
       const row = root!.root.find((node) => (
         node.type === 'tr' && node.props['data-testid'] === 'proxy-log-row-101'
@@ -1052,7 +1065,7 @@ describe('ProxyLogs server-driven page', () => {
           </MemoryRouter>,
         );
       });
-      await flushMicrotasks();
+      await flushMicrotasks(3);
 
       const expectedFrom = new Date(2026, 2, 9, 8, 0).toISOString();
       const expectedTo = new Date(2026, 2, 9, 9, 0).toISOString();

@@ -1,9 +1,8 @@
+import assert from 'node:assert/strict';
 import { anthropicMessagesTransformer } from '../../anthropic/messages/index.js';
-import {
-  applyAnthropicMessagesAggregateEvent,
-  createAnthropicMessagesAggregateState,
-} from '../../anthropic/messages/aggregator.js';
+import type { AnthropicExtendedStreamEvent } from '../../anthropic/messages/aggregator.js';
 import { createProxyStreamLifecycle } from '../../shared/protocolLifecycle.js';
+import { isRecord } from '../../../shared/values.js';
 import { type DownstreamFormat, type ParsedSseEvent, type StreamTransformContext } from '../../shared/normalized.js';
 import { createOpenAiChatAggregateState, applyOpenAiChatStreamEvent, finalizeOpenAiChatAggregate } from './aggregator.js';
 import {
@@ -37,10 +36,6 @@ type ChatProxyStreamResult = {
   status: 'completed' | 'failed';
   errorMessage: string | null;
 };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === 'object' && !Array.isArray(value);
-}
 
 function toNonNegativeInt(value: unknown): number {
   const numberValue = typeof value === 'number' ? value : Number(value);
@@ -136,9 +131,7 @@ export function createChatProxyStreamSession(input: ChatProxyStreamSessionInput)
   const chatAggregateState = input.downstreamFormat === 'openai'
     ? createOpenAiChatAggregateState()
     : null;
-  const anthropicAggregateState = input.downstreamFormat === 'claude'
-    ? createAnthropicMessagesAggregateState()
-    : null;
+  let anthropicMeaningfulOutput = false;
   let finalized = false;
   let terminalResult: ChatProxyStreamResult = {
     status: 'completed',
@@ -175,7 +168,7 @@ export function createChatProxyStreamSession(input: ChatProxyStreamSessionInput)
   };
 
   const hasMeaningfulChatAggregateOutput = (): boolean => {
-    if (input.downstreamFormat !== 'openai' || !chatAggregateState) return false;
+    if (!chatAggregateState) return false;
     for (const choice of chatAggregateState.choices.values()) {
       if (choice.content.length > 0) return true;
       if (choice.reasoning.length > 0) return true;
@@ -184,22 +177,29 @@ export function createChatProxyStreamSession(input: ChatProxyStreamSessionInput)
     return false;
   };
 
+  const markAnthropicMeaningfulIfNeeded = (event: AnthropicExtendedStreamEvent) => {
+    if (anthropicMeaningfulOutput) return;
+    if (event.contentDelta || event.reasoningDelta || event.redactedReasoningContent) {
+      anthropicMeaningfulOutput = true;
+      return;
+    }
+    if (event.toolCallDeltas?.some((tool) => tool.id || tool.name || tool.argumentsDelta)) {
+      anthropicMeaningfulOutput = true;
+      return;
+    }
+    if (event.anthropic?.redactedThinkingData || event.anthropic?.signatureDelta) {
+      anthropicMeaningfulOutput = true;
+    }
+  };
+
   const hasMeaningfulAnthropicAggregateOutput = (): boolean => {
-    if (input.downstreamFormat !== 'claude' || !anthropicAggregateState) return false;
-    if (anthropicAggregateState.text.some((part) => part.length > 0)) return true;
-    if (anthropicAggregateState.reasoning.some((part) => part.length > 0)) return true;
-    if (anthropicAggregateState.redactedReasoning.some((part) => part.length > 0)) return true;
-    return Object.values(anthropicAggregateState.toolCalls).some((tool) => (
-      !!tool.id || !!tool.name || tool.arguments.length > 0
-    ));
+    if (input.downstreamFormat !== 'claude') return false;
+    return anthropicMeaningfulOutput;
   };
 
   const hasMeaningfulNormalizedFinalOutput = (): boolean => {
     if (!terminalNormalizedFinal) return false;
-    const choices = Array.isArray(terminalNormalizedFinal.choices)
-      ? terminalNormalizedFinal.choices
-      : [];
-    if (choices.some((choice) => (
+    if (terminalNormalizedFinal.choices?.some((choice) => (
       choice.content.length > 0
       || choice.reasoningContent.length > 0
       || choice.toolCalls.some((toolCall) => toolCall.id || toolCall.name || toolCall.arguments)
@@ -301,8 +301,7 @@ export function createChatProxyStreamSession(input: ChatProxyStreamSessionInput)
     }
 
     if (
-      input.downstreamFormat === 'openai'
-      && terminalResult.status !== 'failed'
+      terminalResult.status !== 'failed'
       && chatAggregateState
       && chatAggregateState.choices.size > 0
     ) {
@@ -319,10 +318,9 @@ export function createChatProxyStreamSession(input: ChatProxyStreamSessionInput)
             finishReason: 'stop',
             toolCalls: [],
           }),
-        ).slice(-1)[0];
-        if (terminalChunk) {
-          emitLines([`data: ${JSON.stringify(terminalChunk)}\n\n`], { meaningful: true });
-        }
+        ).at(-1);
+        assert(terminalChunk);
+        emitLines([`data: ${JSON.stringify(terminalChunk)}\n\n`], { meaningful: true });
       }
     }
 
@@ -356,12 +354,9 @@ export function createChatProxyStreamSession(input: ChatProxyStreamSessionInput)
       parsedPayload = consumed.parsedPayload;
       if (parsedPayload && typeof parsedPayload === 'object') {
         input.onParsedPayload?.(parsedPayload);
-        if (anthropicAggregateState) {
-          applyAnthropicMessagesAggregateEvent(
-            anthropicAggregateState,
-            anthropicMessagesTransformer.transformStreamEvent(parsedPayload, streamContext, input.modelName),
-          );
-        }
+        markAnthropicMeaningfulIfNeeded(
+          anthropicMessagesTransformer.transformStreamEvent(parsedPayload, streamContext, input.modelName),
+        );
       }
       if (consumed.handled) {
         const meaningful = hasMeaningfulAnthropicPayload(parsedPayload) || hasMeaningfulAnthropicAggregateOutput();
@@ -384,19 +379,17 @@ export function createChatProxyStreamSession(input: ChatProxyStreamSessionInput)
     }
 
     if (parsedPayload && typeof parsedPayload === 'object') {
-      const payloadType = typeof (parsedPayload as Record<string, unknown>).type === 'string'
-        ? String((parsedPayload as Record<string, unknown>).type)
-        : '';
+      const payloadType = (parsedPayload as Record<string, unknown>).type;
       const isFailurePayload = payloadType === 'response.failed' || payloadType === 'error';
       if (isFailurePayload) {
         markFailed(parsedPayload);
       }
       const normalizedEvent = downstreamTransformer.transformStreamEvent(parsedPayload, streamContext, input.modelName);
-      if (input.downstreamFormat === 'openai' && chatAggregateState) {
+      if (chatAggregateState) {
         applyOpenAiChatStreamEvent(chatAggregateState, normalizedEvent);
       }
-      if (input.downstreamFormat === 'claude' && anthropicAggregateState) {
-        applyAnthropicMessagesAggregateEvent(anthropicAggregateState, normalizedEvent);
+      if (input.downstreamFormat === 'claude') {
+        markAnthropicMeaningfulIfNeeded(normalizedEvent);
       }
       emitLines(
         downstreamTransformer.serializeStreamEvent(normalizedEvent, streamContext, claudeContext),
@@ -433,9 +426,7 @@ export function createChatProxyStreamSession(input: ChatProxyStreamSessionInput)
         input.onParsedPayload?.(payload);
       }
       if (payload && typeof payload === 'object' && !Array.isArray(payload)) {
-        const payloadType = typeof (payload as Record<string, unknown>).type === 'string'
-          ? String((payload as Record<string, unknown>).type)
-          : '';
+        const payloadType = (payload as Record<string, unknown>).type;
         if (payloadType === 'response.failed' || payloadType === 'error') {
           markFailed(payload);
         }
@@ -452,10 +443,9 @@ export function createChatProxyStreamSession(input: ChatProxyStreamSessionInput)
           { meaningful: true },
         );
       } else {
-        if (anthropicAggregateState && hasMeaningfulAnthropicPayload(payload)) {
+        if (hasMeaningfulAnthropicPayload(payload)) {
           // Final payload with content counts as meaningful even before streaming.
-          applyAnthropicMessagesAggregateEvent(
-            anthropicAggregateState,
+          markAnthropicMeaningfulIfNeeded(
             anthropicMessagesTransformer.transformStreamEvent(payload, streamContext, input.modelName),
           );
         }

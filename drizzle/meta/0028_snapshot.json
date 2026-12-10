@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "bf10c6c2-e10c-4f0c-9a17-8460b487f730",
+  "id": "f7005a6f-bb9a-4ea1-92fd-dae96abd55b5",
   "prevId": "9c92d6b2-f7da-4c15-a5b5-3085cba60d4d",
   "tables": {
     "account_tokens": {
@@ -3471,6 +3471,14 @@
           "notNull": false,
           "autoincrement": false
         },
+        "checkin_preset": {
+          "name": "checkin_preset",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'auto'"
+        },
         "platform": {
           "name": "platform",
           "type": "text",
@@ -3495,13 +3503,6 @@
         },
         "custom_headers": {
           "name": "custom_headers",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "allowed_endpoints": {
-          "name": "allowed_endpoints",
           "type": "text",
           "primaryKey": false,
           "notNull": false,
